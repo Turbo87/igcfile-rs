@@ -1,0 +1,106 @@
+/// A calendar date in the proleptic Gregorian calendar, with a year from 0 to
+/// 9999.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Date {
+    year: u16,
+    month: u8,
+    day: u8,
+}
+
+/// The error for a date that doesn't exist or has a year above 9999.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the date doesn't exist or has a year above 9999")]
+pub struct InvalidDate;
+
+impl Date {
+    pub const fn new(year: u16, month: u8, day: u8) -> Result<Date, InvalidDate> {
+        if year > 9999 || month < 1 || month > 12 || day < 1 || day > days_in_month(year, month) {
+            return Err(InvalidDate);
+        }
+        Ok(Date { year, month, day })
+    }
+
+    pub const fn year(&self) -> u16 {
+        self.year
+    }
+
+    /// The month, from 1 for January to 12.
+    pub const fn month(&self) -> u8 {
+        self.month
+    }
+
+    /// The day of the month, from 1.
+    pub const fn day(&self) -> u8 {
+        self.day
+    }
+}
+
+const fn days_in_month(year: u16, month: u8) -> u8 {
+    match month {
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+const fn is_leap_year(year: u16) -> bool {
+    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
+}
+
+/// A time of day in UTC, with the fraction of a second in nanoseconds.
+///
+/// The nanoseconds hold the decimal fraction of a TDS extension exactly, and
+/// are zero without one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Time {
+    hour: u8,
+    minute: u8,
+    second: u8,
+    nanosecond: u32,
+}
+
+/// The error for an hour above 23, minutes or seconds above 59, or a fraction
+/// of a full second or more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the time of day is out of range")]
+pub struct InvalidTime;
+
+impl Time {
+    pub const fn new(hour: u8, minute: u8, second: u8) -> Result<Time, InvalidTime> {
+        if hour > 23 || minute > 59 || second > 59 {
+            return Err(InvalidTime);
+        }
+        Ok(Time {
+            hour,
+            minute,
+            second,
+            nanosecond: 0,
+        })
+    }
+
+    /// The same time with the fraction of a second replaced.
+    pub const fn with_nanosecond(self, nanosecond: u32) -> Result<Time, InvalidTime> {
+        if nanosecond >= 1_000_000_000 {
+            return Err(InvalidTime);
+        }
+        Ok(Time { nanosecond, ..self })
+    }
+
+    pub const fn hour(&self) -> u8 {
+        self.hour
+    }
+
+    pub const fn minute(&self) -> u8 {
+        self.minute
+    }
+
+    pub const fn second(&self) -> u8 {
+        self.second
+    }
+
+    /// The fraction of the second in nanoseconds.
+    pub const fn nanosecond(&self) -> u32 {
+        self.nanosecond
+    }
+}
