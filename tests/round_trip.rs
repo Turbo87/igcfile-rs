@@ -1,4 +1,4 @@
-use igcfile::{ARecord, Policy, Reader, Record, Text, Tlc, Writer};
+use igcfile::{ARecord, LRecord, Policy, Reader, Record, Text, Tlc, Writer};
 use proptest::prelude::*;
 
 fn tlc() -> impl Strategy<Value = Tlc> {
@@ -29,9 +29,19 @@ fn a_record() -> impl Strategy<Value = Record> {
     })
 }
 
+fn l_record() -> impl Strategy<Value = Record> {
+    let source = "[!-~]{3}".prop_map(|code| Tlc::new_lenient(code.as_bytes()).unwrap());
+    let fields = (source, text("[ -}]{0,40}"));
+    fields.prop_map(|(source, text)| Record::L(LRecord { source, text }))
+}
+
+fn record() -> impl Strategy<Value = Record> {
+    prop_oneof![a_record(), l_record()]
+}
+
 proptest! {
     #[test]
-    fn reading_what_the_writer_wrote_gives_back_the_records(record in a_record()) {
+    fn reading_what_the_writer_wrote_gives_back_the_records(record in record()) {
         let mut writer = Writer::new(Vec::new());
         writer.write(&record).unwrap();
         let reader = Reader::new(writer.into_inner(), Policy::lenient());

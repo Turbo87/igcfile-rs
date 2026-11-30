@@ -3,7 +3,8 @@ use std::fmt;
 /// A three-letter code, which names the subject of an H record, an extension
 /// in an I, J or M record, an E record event or the source of an L record.
 ///
-/// It holds only uppercase ASCII letters and digits.
+/// It holds only uppercase ASCII letters and digits, unless
+/// [`Tlc::new_lenient()`] built it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Tlc([u8; 3]);
 
@@ -90,6 +91,21 @@ impl Tlc {
             Ok(tlc) => tlc,
             Err(_) => panic!("the code isn't three uppercase ASCII letters and digits"),
         }
+    }
+
+    /// A three-letter code of any printable ASCII bytes other than space, such
+    /// as the `CU:` source of the `LCU::` lines that SoaringSpot adds.
+    pub fn new_lenient(code: &[u8]) -> Result<Tlc, InvalidTlc> {
+        let code: [u8; 3] = code.try_into().map_err(|_| InvalidTlc)?;
+        if code.iter().all(u8::is_ascii_graphic) {
+            Ok(Tlc(code))
+        } else {
+            Err(InvalidTlc)
+        }
+    }
+
+    pub(crate) fn is_standard(&self) -> bool {
+        Tlc::checked(self.0).is_ok()
     }
 
     const fn checked(code: [u8; 3]) -> Result<Tlc, InvalidTlc> {

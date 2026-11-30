@@ -1,4 +1,4 @@
-use igcfile::{ARecord, Record, Text, Tlc, Writer};
+use igcfile::{ARecord, LRecord, Record, Text, Tlc, Writer};
 
 fn a_record(
     serial: &'static str,
@@ -28,4 +28,12 @@ fn writes_a_records_with_crlf() {
     assert_eq!(write(&record), b"ALXVFBTFLIGHT:1\r\n");
     let record = a_record("AB", Some(21), Some("C D"));
     assert_eq!(write(&record), b"ALXVABFLIGHT:21-C D\r\n");
+}
+
+#[test]
+fn writes_l_records_with_crlf() {
+    let source = Tlc::new_lenient(b"CU:").unwrap();
+    let text = Text::from_static(":HPPLTPILOT:Max");
+    let record = Record::L(LRecord { source, text });
+    assert_eq!(write(&record), b"LCU::HPPLTPILOT:Max\r\n");
 }

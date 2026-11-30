@@ -11,7 +11,7 @@ mod writer;
 pub use date_time::{Date, InvalidDate, InvalidTime, Time};
 pub use policy::Policy;
 pub use reader::{Line, LineError, LineErrorKind, Reader, Violation};
-pub use record::{ARecord, Record};
+pub use record::{ARecord, LRecord, Record};
 pub use text::{InvalidText, Text};
 pub use tlc::{InvalidTlc, Tlc};
 pub use writer::Writer;

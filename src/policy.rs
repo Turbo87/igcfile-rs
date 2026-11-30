@@ -13,6 +13,7 @@ pub struct Policy {
     pub(crate) allow_a_record_flight_number: bool,
     pub(crate) allow_nonstandard_a_record_serial: bool,
     pub(crate) allow_nonstandard_a_record_extra_data: bool,
+    pub(crate) allow_nonstandard_codes: bool,
 }
 
 impl Policy {
@@ -26,6 +27,7 @@ impl Policy {
             allow_a_record_flight_number: false,
             allow_nonstandard_a_record_serial: false,
             allow_nonstandard_a_record_extra_data: false,
+            allow_nonstandard_codes: false,
         }
     }
 
@@ -40,6 +42,7 @@ impl Policy {
             allow_a_record_flight_number: true,
             allow_nonstandard_a_record_serial: true,
             allow_nonstandard_a_record_extra_data: true,
+            allow_nonstandard_codes: true,
         }
     }
 
@@ -84,6 +87,14 @@ impl Policy {
     /// digits.
     pub const fn allow_nonstandard_a_record_extra_data(mut self, allow: bool) -> Policy {
         self.allow_nonstandard_a_record_extra_data = allow;
+        self
+    }
+
+    /// A three-letter code of printable ASCII bytes other than uppercase
+    /// letters and digits, such as the `CU:` source of the `LCU::` lines that
+    /// SoaringSpot adds.
+    pub const fn allow_nonstandard_codes(mut self, allow: bool) -> Policy {
+        self.allow_nonstandard_codes = allow;
         self
     }
 

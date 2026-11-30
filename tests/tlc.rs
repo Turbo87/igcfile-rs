@@ -37,3 +37,17 @@ fn try_from_slice_requires_three_bytes() {
 fn debug_shows_the_code_as_text() {
     assert_eq!(format!("{:?}", Tlc::ENL), r#"Tlc("ENL")"#);
 }
+
+#[test]
+fn new_lenient_accepts_printable_ascii() {
+    let code = Tlc::new_lenient(b"CU:").unwrap();
+    assert_eq!(code.as_str(), "CU:");
+    assert_eq!(Tlc::new_lenient(b"PLT"), Ok(Tlc::PLT));
+}
+
+#[test]
+fn new_lenient_rejects_spaces_and_bytes_outside_printable_ascii() {
+    for code in [&b"CU "[..], b"CU\0", b"CU\x7f", b"CU\xc4", b"CU", b"CU::"] {
+        assert_eq!(Tlc::new_lenient(code), Err(InvalidTlc), "{code:?}");
+    }
+}

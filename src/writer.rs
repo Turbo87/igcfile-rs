@@ -16,6 +16,7 @@ impl<W: io::Write> Writer<W> {
     pub fn write(&mut self, record: &Record) -> io::Result<()> {
         match record {
             Record::A(record) => record.write(&mut self.inner)?,
+            Record::L(record) => record.write(&mut self.inner)?,
         }
         self.inner.write_all(b"\r\n")
     }
