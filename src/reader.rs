@@ -1,6 +1,6 @@
 use bytes::Bytes;
 
-use crate::{ARecord, LRecord, Policy, Record};
+use crate::{ARecord, HRecord, LRecord, Policy, Record};
 
 /// Reads the lines of a whole IGC file.
 ///
@@ -60,6 +60,8 @@ pub enum Violation {
     NonstandardARecordExtraData,
     #[error("the three-letter code isn't uppercase letters and digits")]
     NonstandardCode,
+    #[error("the H record source isn't `F` or `O`")]
+    NonstandardHRecordSource,
 }
 
 impl Reader {
@@ -104,6 +106,7 @@ impl Reader {
         let rest = content.slice(1..);
         match content[0] {
             b'A' => self.read_a_record(&rest).map(Record::A),
+            b'H' => HRecord::parse(&rest, policy.allow_nonstandard_h_record_source).map(Record::H),
             b'L' => LRecord::parse(&rest, policy.allow_nonstandard_codes).map(Record::L),
             _ => Err(LineErrorKind::Malformed),
         }

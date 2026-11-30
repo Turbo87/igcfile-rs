@@ -14,6 +14,7 @@ pub struct Policy {
     pub(crate) allow_nonstandard_a_record_serial: bool,
     pub(crate) allow_nonstandard_a_record_extra_data: bool,
     pub(crate) allow_nonstandard_codes: bool,
+    pub(crate) allow_nonstandard_h_record_source: bool,
 }
 
 impl Policy {
@@ -28,6 +29,7 @@ impl Policy {
             allow_nonstandard_a_record_serial: false,
             allow_nonstandard_a_record_extra_data: false,
             allow_nonstandard_codes: false,
+            allow_nonstandard_h_record_source: false,
         }
     }
 
@@ -43,6 +45,7 @@ impl Policy {
             allow_nonstandard_a_record_serial: true,
             allow_nonstandard_a_record_extra_data: true,
             allow_nonstandard_codes: true,
+            allow_nonstandard_h_record_source: true,
         }
     }
 
@@ -95,6 +98,13 @@ impl Policy {
     /// SoaringSpot adds.
     pub const fn allow_nonstandard_codes(mut self, allow: bool) -> Policy {
         self.allow_nonstandard_codes = allow;
+        self
+    }
+
+    /// An H record source other than `F` and `O`, such as the `P` in
+    /// `HPCM2Crew2:`.
+    pub const fn allow_nonstandard_h_record_source(mut self, allow: bool) -> Policy {
+        self.allow_nonstandard_h_record_source = allow;
         self
     }
 

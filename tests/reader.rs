@@ -1,6 +1,7 @@
 use bytes::Bytes;
 use igcfile::{
-    ARecord, LRecord, Line, LineError, LineErrorKind, Policy, Reader, Record, Text, Tlc, Violation,
+    ARecord, HRecord, HSource, HValue, LRecord, Line, LineError, LineErrorKind, Policy, Reader,
+    Record, Text, Tlc, Violation,
 };
 
 type Item = Result<Line, LineError>;
@@ -18,6 +19,12 @@ fn l_line(number: usize, source: &[u8], text: &'static str) -> Item {
     let source = Tlc::new_lenient(source).unwrap();
     let text = Text::from_static(text);
     let record = Record::L(LRecord { source, text });
+    Ok(Line { number, record })
+}
+
+fn h_line(number: usize, source: HSource, name: Option<&'static str>, value: HValue) -> Item {
+    let friendly_name = name.map(Text::from_static);
+    let record = Record::H(HRecord::new(source, friendly_name, value));
     Ok(Line { number, record })
 }
 
@@ -297,6 +304,60 @@ fn nonstandard_l_record_sources_violate_strict() {
 fn l_records_without_a_source_are_malformed() {
     let input = b"L\r\nLCU\r\nLC U\r\n";
     let expected = [1, 2, 3].map(|number| malformed(number, b'L'));
+    assert_eq!(read(input, Policy::strict()), expected);
+    assert_eq!(read(input, Policy::lenient()), expected);
+}
+
+#[test]
+fn reads_h_records() {
+    let policy = Policy::strict();
+    let text = Text::from_static;
+
+    let lines = read(b"HFPLTPILOTINCHARGE:John Doe\r\n", policy);
+    let pilot = HValue::Pilot(text("John Doe"));
+    let name = Some("PILOTINCHARGE");
+    assert_eq!(lines, [h_line(1, HSource::FlightRecorder, name, pilot)]);
+
+    let lines = read(b"HFFRSSECURITYOK\r\n", policy);
+    let security = HValue::RecorderSecurity(text("SECURITYOK"));
+    assert_eq!(lines, [h_line(1, HSource::FlightRecorder, None, security)]);
+
+    let lines = read(b"HOMOPSENSOR:LXV,SN:1\r\n", policy);
+    let sensor = HValue::PropulsionSensor(text("LXV,SN:1"));
+    let name = Some("SENSOR");
+    assert_eq!(lines, [h_line(1, HSource::Other, name, sensor)]);
+}
+
+#[test]
+fn reads_h_records_without_a_variant_as_other() {
+    let policy = Policy::strict();
+    let other = |code, text| HValue::other(Tlc::new(code), Text::from_static(text));
+
+    let lines = read(b"HFSITSITE:Lake Keepit\r\n", policy);
+    let site = other(*b"SIT", "Lake Keepit");
+    let name = Some("SITE");
+    assert_eq!(lines, [h_line(1, HSource::FlightRecorder, name, site)]);
+
+    let lines = read(b"HFDTE010524\r\n", policy);
+    let date = other(*b"DTE", "010524");
+    assert_eq!(lines, [h_line(1, HSource::FlightRecorder, None, date)]);
+}
+
+#[test]
+fn nonstandard_h_record_sources_violate_strict() {
+    let input = b"HPCM2Crew2:\r\n";
+    let nonstandard = violation(1, Some(b'H'), Violation::NonstandardHRecordSource);
+    assert_eq!(read(input, Policy::strict()), [nonstandard]);
+    let lines = read(input, Policy::lenient());
+    let crew = HValue::SecondCrewMember(Text::from_static(""));
+    let source = HSource::Nonstandard(b'P');
+    assert_eq!(lines, [h_line(1, source, Some("Crew2"), crew)]);
+}
+
+#[test]
+fn h_records_without_a_letter_source_and_a_standard_code_are_malformed() {
+    let input = b"H\r\nHF\r\nHFPL\r\nH1PLT:Max\r\nHfPLT:Max\r\nHFplt:Max\r\nHFCU::Max\r\n";
+    let expected = [1, 2, 3, 4, 5, 6, 7].map(|number| malformed(number, b'H'));
     assert_eq!(read(input, Policy::strict()), expected);
     assert_eq!(read(input, Policy::lenient()), expected);
 }
