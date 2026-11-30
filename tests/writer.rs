@@ -1,9 +1,14 @@
 use igcfile::{ARecord, Record, Text, Tlc, Writer};
 
-fn a_record(serial: &'static str, extra_data: Option<&'static str>) -> Record {
+fn a_record(
+    serial: &'static str,
+    flight_number: Option<u8>,
+    extra_data: Option<&'static str>,
+) -> Record {
     Record::A(ARecord {
         manufacturer: Tlc::new(*b"LXV"),
         serial: Text::from_static(serial),
+        flight_number,
         extra_data: extra_data.map(Text::from_static),
     })
 }
@@ -16,6 +21,11 @@ fn write(record: &Record) -> Vec<u8> {
 
 #[test]
 fn writes_a_records_with_crlf() {
-    assert_eq!(write(&a_record("AAA", None)), b"ALXVAAA\r\n");
-    assert_eq!(write(&a_record("200851", Some("X1"))), b"ALXV200851-X1\r\n");
+    assert_eq!(write(&a_record("AAA", None, None)), b"ALXVAAA\r\n");
+    let record = a_record("200851", None, Some("X1"));
+    assert_eq!(write(&record), b"ALXV200851-X1\r\n");
+    let record = a_record("FBT", Some(1), None);
+    assert_eq!(write(&record), b"ALXVFBTFLIGHT:1\r\n");
+    let record = a_record("AB", Some(21), Some("C D"));
+    assert_eq!(write(&record), b"ALXVABFLIGHT:21-C D\r\n");
 }

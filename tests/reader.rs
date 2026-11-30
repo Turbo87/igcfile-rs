@@ -34,8 +34,30 @@ fn a_record(manufacturer: &[u8; 3], serial: &'static str) -> ARecord {
     ARecord {
         manufacturer: Tlc::new(*manufacturer),
         serial: Text::from_static(serial),
+        flight_number: None,
         extra_data: None,
     }
+}
+
+fn read_a(line: &str, policy: Policy) -> Vec<Item> {
+    read(format!("{line}\r\n").as_bytes(), policy)
+}
+
+#[track_caller]
+fn assert_lenient(
+    line: &str,
+    manufacturer: &[u8; 3],
+    serial: &'static str,
+    flight_number: Option<u8>,
+    extra_data: Option<&'static str>,
+) {
+    let record = ARecord {
+        flight_number,
+        extra_data: extra_data.map(Text::from_static),
+        ..a_record(manufacturer, serial)
+    };
+    let lines = read_a(line, Policy::lenient());
+    assert_eq!(lines, [a_line(1, record)], "{line}");
 }
 
 #[test]
@@ -134,29 +156,90 @@ fn strict_reads_a_records_as_section_a3_1_defines_them() {
     let mut record = a_record(b"NAV", "200851");
     record.extra_data = Some(Text::from_static("FLIGHT2"));
     assert_eq!(lines, [a_line(1, record)]);
+
+    let lines = read(b"AXXXFLIGHT-1\r\n", Policy::strict());
+    let mut record = a_record(b"XXX", "FLIGHT");
+    record.extra_data = Some(Text::from_static("1"));
+    assert_eq!(lines, [a_line(1, record)]);
 }
 
 #[test]
-fn a_records_outside_section_a3_1_are_malformed() {
-    let inputs = [
-        "ALXVFBTFLIGHT:1",
-        "ALXN14343FLIGHT:1",
-        "ANAV8KB:FLIGHT-1",
-        "ALXNRECOVERY",
-        "AXCSAAA-",
-        "AXCSAAA-FLIGHT_2",
-    ];
-    for input in inputs {
-        for policy in [Policy::strict(), Policy::lenient()] {
-            let lines = read(format!("{input}\r\n").as_bytes(), policy);
-            assert_eq!(lines, [malformed(1, b'A')], "{input}");
-        }
-    }
+fn a_record_flight_numbers_violate_strict() {
+    let flight = || violation(1, Some(b'A'), Violation::ARecordFlightNumber);
+    assert_eq!(read_a("ALXVFBTFLIGHT:1", Policy::strict()), [flight()]);
+    assert_eq!(read_a("ANAV8KB:FLIGHT-1", Policy::strict()), [flight()]);
+    assert_eq!(read_a("ALXN14343FLIGHT:1", Policy::strict()), [flight()]);
+}
+
+#[test]
+fn nonstandard_a_record_serials_violate_strict() {
+    let serial = || violation(1, Some(b'A'), Violation::NonstandardARecordSerial);
+    assert_eq!(read_a("ALXNRECOVERY", Policy::strict()), [serial()]);
+    assert_eq!(read_a("AXBA2199023255552", Policy::strict()), [serial()]);
+    assert_eq!(read_a("ALXVEOX_FLIGHT:D", Policy::strict()), [serial()]);
+}
+
+#[test]
+fn nonstandard_a_record_extra_data_violates_strict() {
+    let extra_data = || violation(1, Some(b'A'), Violation::NonstandardARecordExtraData);
+    assert_eq!(read_a("AXCSAAA-", Policy::strict()), [extra_data()]);
+    assert_eq!(read_a("AXCSAAA-FLIGHT_2", Policy::strict()), [extra_data()]);
+}
+
+#[test]
+fn each_a_record_setting_allows_only_its_deviation() {
+    let policy = Policy::strict().allow_a_record_flight_number(true);
+    let mut record = a_record(b"LXV", "FBT");
+    record.flight_number = Some(1);
+    assert_eq!(read_a("ALXVFBTFLIGHT:1", policy), [a_line(1, record)]);
+    let serial = violation(1, Some(b'A'), Violation::NonstandardARecordSerial);
+    assert_eq!(read_a("ALXN14343FLIGHT:1", policy), [serial]);
+
+    let policy = Policy::strict().allow_nonstandard_a_record_serial(true);
+    let lines = read_a("ALXNRECOVERY", policy);
+    assert_eq!(lines, [a_line(1, a_record(b"LXN", "RECOVERY"))]);
+
+    let policy = Policy::strict().allow_nonstandard_a_record_extra_data(true);
+    let mut record = a_record(b"XCS", "AAA");
+    record.extra_data = Some(Text::from_static("FLIGHT_2"));
+    assert_eq!(read_a("AXCSAAA-FLIGHT_2", policy), [a_line(1, record)]);
+}
+
+#[test]
+fn lenient_reads_nonstandard_a_records_on_a_best_effort_basis() {
+    const HEX: &str = "0D0D0F2C468143F938DADB179D197DEE";
+    assert_lenient("ALXVFBTFLIGHT:1", b"LXV", "FBT", Some(1), None);
+    assert_lenient("ALXVAU1_FLIGHT:1", b"LXV", "AU1", Some(1), None);
+    assert_lenient("ALXV5L4,FLIGHT:1", b"LXV", "5L4", Some(1), None);
+    assert_lenient("ANAV8KB:FLIGHT-1", b"NAV", "8KB", Some(1), None);
+    assert_lenient("ALXN14343FLIGHT:1", b"LXN", "14343", Some(1), None);
+    assert_lenient("ALXXXZAPFLIGHT:21", b"LXX", "XZAP", Some(21), None);
+    assert_lenient("ATRIX4VTRFR", b"TRI", "X4VTRFR", None, None);
+    assert_lenient(&format!("AXNA{HEX}"), b"XNA", HEX, None, None);
+    assert_lenient("ALXNRECOVERY", b"LXN", "RECOVERY", None, None);
+    assert_lenient("ALXVEOX_FLIGHT:D", b"LXV", "EOX_FLIGHT:D", None, None);
+    assert_lenient("AXBA2199023255552", b"XBA", "2199023255552", None, None);
+    assert_lenient("ACAM000TA", b"CAM", "000TA", None, None);
+    assert_lenient("AXCSAAA-", b"XCS", "AAA", None, Some(""));
+    assert_lenient("AXCSAAA-FLIGHT_2", b"XCS", "AAA", None, Some("FLIGHT_2"));
+    assert_lenient("AXCSAB-C D-X1", b"XCS", "AB", None, Some("C D-X1"));
+    assert_lenient("AXCSAAAAFLIGHT:3-X1", b"XCS", "AAAA", Some(3), Some("X1"));
+    assert_lenient("ANAV8KB:FLIGHT-1-X1", b"NAV", "8KB", Some(1), Some("X1"));
+    assert_lenient("AXCSAA-X1FLIGHT:3", b"XCS", "AA", None, Some("X1FLIGHT:3"));
+    assert_lenient("AXCSAAAFLIGHT:256", b"XCS", "AAAFLIGHT:256", None, None);
+}
+
+#[test]
+fn lenient_keeps_bytes_outside_the_charset() {
+    let lines = read(b"AXCSAAA_\xc4\r\n", Policy::lenient());
+    let mut record = a_record(b"XCS", "AAA");
+    record.serial = Text::from_bytes(b"AAA_\xc4".as_slice()).unwrap();
+    assert_eq!(lines, [a_line(1, record)]);
 }
 
 #[test]
 fn a_records_without_a_manufacturer_code_and_serial_are_malformed() {
-    for input in ["A", "AXC", "AXCS", "AXCS-X", "Axcs123"] {
+    for input in ["A", "AXC", "AXCS", "AXCS-X", "Axcs123", "AXCSFLIGHT:1"] {
         for policy in [Policy::strict(), Policy::lenient()] {
             let lines = read(format!("{input}\r\n").as_bytes(), policy);
             assert_eq!(lines, [malformed(1, b'A')], "{input}");

@@ -52,6 +52,12 @@ pub enum Violation {
     BytesOutsideCharset,
     #[error("the A record isn't on the first line")]
     MisplacedARecord,
+    #[error("the A record has a flight number")]
+    ARecordFlightNumber,
+    #[error("the A record serial isn't 3 or 6 letters and digits")]
+    NonstandardARecordSerial,
+    #[error("the A record extra data isn't letters and digits")]
+    NonstandardARecordExtraData,
 }
 
 impl Reader {
@@ -104,7 +110,7 @@ impl Reader {
         if self.line_number != 1 && !self.policy.allow_misplaced_a_record {
             return Err(LineErrorKind::Policy(Violation::MisplacedARecord));
         }
-        ARecord::parse(rest).ok_or(LineErrorKind::Malformed)
+        ARecord::parse(rest, self.policy.a_record())
     }
 }
 
