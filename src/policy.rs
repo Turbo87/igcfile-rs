@@ -1,4 +1,5 @@
 use crate::record::a::ARecordParsePolicy;
+use crate::record::h::HRecordParsePolicy;
 
 /// The deviations from the IGC specification that a reader accepts.
 ///
@@ -15,6 +16,7 @@ pub struct Policy {
     pub(crate) allow_nonstandard_a_record_extra_data: bool,
     pub(crate) allow_nonstandard_codes: bool,
     pub(crate) allow_nonstandard_h_record_source: bool,
+    pub(crate) allow_unparsable_known_headers: bool,
 }
 
 impl Policy {
@@ -30,6 +32,7 @@ impl Policy {
             allow_nonstandard_a_record_extra_data: false,
             allow_nonstandard_codes: false,
             allow_nonstandard_h_record_source: false,
+            allow_unparsable_known_headers: false,
         }
     }
 
@@ -46,6 +49,7 @@ impl Policy {
             allow_nonstandard_a_record_extra_data: true,
             allow_nonstandard_codes: true,
             allow_nonstandard_h_record_source: true,
+            allow_unparsable_known_headers: true,
         }
     }
 
@@ -108,11 +112,24 @@ impl Policy {
         self
     }
 
+    /// A DTE, TZN or FXA value that doesn't parse, which the reader then reads
+    /// as [`HValue::Other`](crate::HValue::Other).
+    pub const fn allow_unparsable_known_headers(mut self, allow: bool) -> Policy {
+        self.allow_unparsable_known_headers = allow;
+        self
+    }
+
     pub(crate) const fn a_record(&self) -> ARecordParsePolicy {
         ARecordParsePolicy {
             allow_flight_number: self.allow_a_record_flight_number,
             allow_nonstandard_serial: self.allow_nonstandard_a_record_serial,
             allow_nonstandard_extra_data: self.allow_nonstandard_a_record_extra_data,
+        }
+    }
+    pub(crate) const fn h_record(&self) -> HRecordParsePolicy {
+        HRecordParsePolicy {
+            allow_nonstandard_source: self.allow_nonstandard_h_record_source,
+            allow_unparsable_known_headers: self.allow_unparsable_known_headers,
         }
     }
 }

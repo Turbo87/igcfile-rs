@@ -29,6 +29,16 @@ pub enum InvalidRecord {
     /// A friendly name with a `:`, which would end it early on reading.
     #[error("the friendly name of the H record holds a `:`")]
     FriendlyNameWithColon,
+    /// A flight date outside 1993 to 2092, which a two-digit year can't hold.
+    #[error("the flight date isn't between 1993 and 2092")]
+    FlightDateYear,
+    /// A flight number above 99, which two digits can't hold.
+    #[error("the flight number is above 99")]
+    FlightNumber,
+    /// A time zone offset that isn't a multiple of 15 minutes, which the
+    /// reader rejects.
+    #[error("the time zone offset isn't a multiple of 15 minutes")]
+    TimeZoneOffset,
 }
 
 impl<W: io::Write> Writer<W> {

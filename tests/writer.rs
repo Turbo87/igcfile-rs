@@ -1,8 +1,8 @@
 use std::assert_matches;
 
 use igcfile::{
-    ARecord, HRecord, HSource, HValue, InvalidRecord, LRecord, Record, Text, Tlc, WriteError,
-    Writer,
+    ARecord, AltitudeDatum, Date, FlightDate, HRecord, HSource, HValue, InvalidRecord, LRecord,
+    Record, Text, Tlc, WriteError, Writer,
 };
 
 fn a_record(
@@ -91,4 +91,64 @@ fn rejects_nonstandard_sources_that_read_back_differently() {
     assert_matches!(rejection(&record(b'O')), WriteError::Invalid(error) if error == source);
     assert_matches!(rejection(&record(b'p')), WriteError::Invalid(error) if error == source);
     assert_matches!(rejection(&record(b'1')), WriteError::Invalid(error) if error == source);
+}
+
+fn flight_date(year: u16, flight_number: Option<u8>) -> HValue {
+    let date = Date::new(year, 5, 1).unwrap();
+    HValue::FlightDate(FlightDate {
+        date,
+        flight_number,
+    })
+}
+
+fn write_value(value: HValue) -> Vec<u8> {
+    write(&h_record(HSource::FlightRecorder, None, value))
+}
+
+#[test]
+fn writes_typed_h_values_canonically() {
+    assert_eq!(write_value(flight_date(2024, None)), b"HFDTE010524\r\n");
+    assert_eq!(
+        write_value(flight_date(1999, Some(1))),
+        b"HFDTE010599,01\r\n"
+    );
+    assert_eq!(write_value(HValue::TimeZoneOffset(120)), b"HFTZN2\r\n");
+    assert_eq!(write_value(HValue::TimeZoneOffset(-330)), b"HFTZN-5.5\r\n");
+    assert_eq!(write_value(HValue::TimeZoneOffset(345)), b"HFTZN5.75\r\n");
+    assert_eq!(write_value(HValue::TimeZoneOffset(0)), b"HFTZN0\r\n");
+    assert_eq!(write_value(HValue::FixAccuracy(5)), b"HFFXA005\r\n");
+    let datum = HValue::AltitudeDatum;
+    assert_eq!(
+        write_value(datum(AltitudeDatum::Ellipsoid)),
+        b"HFALGELL\r\n"
+    );
+    assert_eq!(write_value(datum(AltitudeDatum::Geoid)), b"HFALGGEO\r\n");
+    let msl = AltitudeDatum::Other(Text::from_static("MSL"));
+    assert_eq!(write_value(datum(msl)), b"HFALGMSL\r\n");
+}
+
+#[test]
+fn keeps_the_friendly_name_of_typed_h_values() {
+    let record = h_record(
+        HSource::FlightRecorder,
+        Some("DATE"),
+        flight_date(2024, Some(2)),
+    );
+    assert_eq!(write(&record), b"HFDTEDATE:010524,02\r\n");
+}
+
+#[test]
+fn rejects_typed_h_values_that_the_reader_would_read_differently() {
+    let record = |value| h_record(HSource::FlightRecorder, None, value);
+    let year = InvalidRecord::FlightDateYear;
+    let rejected = rejection(&record(flight_date(1992, None)));
+    assert_matches!(rejected, WriteError::Invalid(error) if error == year);
+    let rejected = rejection(&record(flight_date(2093, None)));
+    assert_matches!(rejected, WriteError::Invalid(error) if error == year);
+    let number = InvalidRecord::FlightNumber;
+    let rejected = rejection(&record(flight_date(2024, Some(100))));
+    assert_matches!(rejected, WriteError::Invalid(error) if error == number);
+    let offset = InvalidRecord::TimeZoneOffset;
+    let rejected = rejection(&record(HValue::TimeZoneOffset(3)));
+    assert_matches!(rejected, WriteError::Invalid(error) if error == offset);
 }

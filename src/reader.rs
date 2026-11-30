@@ -62,6 +62,8 @@ pub enum Violation {
     NonstandardCode,
     #[error("the H record source isn't `F` or `O`")]
     NonstandardHRecordSource,
+    #[error("the DTE, TZN or FXA value doesn't parse")]
+    UnparsableKnownHeader,
 }
 
 impl Reader {
@@ -106,7 +108,7 @@ impl Reader {
         let rest = content.slice(1..);
         match content[0] {
             b'A' => self.read_a_record(&rest).map(Record::A),
-            b'H' => HRecord::parse(&rest, policy.allow_nonstandard_h_record_source).map(Record::H),
+            b'H' => HRecord::parse(&rest, policy.h_record()).map(Record::H),
             b'L' => LRecord::parse(&rest, policy.allow_nonstandard_codes).map(Record::L),
             _ => Err(LineErrorKind::Malformed),
         }

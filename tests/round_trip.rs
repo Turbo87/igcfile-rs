@@ -1,5 +1,6 @@
 use igcfile::{
-    ARecord, HRecord, HSource, HValue, LRecord, Policy, Reader, Record, Text, Tlc, Writer,
+    ARecord, AltitudeDatum, Date, FlightDate, HRecord, HSource, HValue, LRecord, Policy, Reader,
+    Record, Text, Tlc, Writer,
 };
 use proptest::prelude::*;
 
@@ -50,17 +51,49 @@ fn h_value() -> impl Strategy<Value = HValue> {
         HValue::PressureAltitudeDatum,
     ];
     let empty = Text::from_static("");
-    let known_codes = variants.map(|variant| variant(empty.clone()).code());
+    let text_codes = variants.map(|variant| variant(empty.clone()).code());
+    let typed_codes = [Tlc::DTE, Tlc::TZN, Tlc::FXA, Tlc::ALG];
     // An `Other` with the code of a variant reads back as that variant.
     let code = tlc().prop_filter("code without a variant", move |code| {
-        !known_codes.contains(code)
+        !text_codes.contains(code) && !typed_codes.contains(code)
     });
     let other = (code, text("[ -}]{0,40}"));
     let other = other.prop_map(|(code, text)| HValue::other(code, text));
     let variant = proptest::sample::select(variants.to_vec());
     let known = (variant, text("[ -}]{0,40}"));
     let known = known.prop_map(|(variant, text)| variant(text));
-    prop_oneof![known, other]
+    prop_oneof![typed_h_value(), known, other]
+}
+
+fn typed_h_value() -> impl Strategy<Value = HValue> {
+    let date = (1993u16..2093, 1u8..=12, 1u8..=31);
+    let date = date.prop_filter_map("valid date", |(year, month, day)| {
+        Date::new(year, month, day).ok()
+    });
+    let flight_date = (date, proptest::option::of(0u8..100));
+    let flight_date = flight_date.prop_map(|(date, flight_number)| FlightDate {
+        date,
+        flight_number,
+    });
+    let quarters = i16::MIN / 15..=i16::MAX / 15;
+    let offset = quarters.prop_map(|quarters| HValue::TimeZoneOffset(quarters * 15));
+    let accuracy = any::<u16>().prop_map(HValue::FixAccuracy);
+    let flight_date = flight_date.prop_map(HValue::FlightDate);
+    prop_oneof![flight_date, offset, accuracy, altitude_datum()]
+}
+
+fn altitude_datum() -> impl Strategy<Value = HValue> {
+    // Without a friendly name, the first `:` of the value would end one.
+    let other = text("[ -9;-}]{0,20}").prop_filter("no named datum", |text| {
+        let datum = text.as_bytes().trim_ascii_end();
+        !matches!(datum, b"ELL" | b"GEO" | b"WGS84 ELLIPSOID")
+    });
+    let datum = prop_oneof![
+        Just(AltitudeDatum::Ellipsoid),
+        Just(AltitudeDatum::Geoid),
+        other.prop_map(AltitudeDatum::Other),
+    ];
+    datum.prop_map(HValue::AltitudeDatum)
 }
 
 fn h_record() -> impl Strategy<Value = Record> {
@@ -73,7 +106,8 @@ fn h_record() -> impl Strategy<Value = Record> {
     let fields = (source, friendly_name, h_value());
     // Without a friendly name, the first `:` of the value would end one.
     let fields = fields.prop_filter("`:` without a friendly name", |(_, name, value)| {
-        name.is_some() || !value.text().unwrap().as_bytes().contains(&b':')
+        let text = value.text().map_or(&b""[..], Text::as_bytes);
+        name.is_some() || !text.contains(&b':')
     });
     fields.prop_map(|(source, name, value)| Record::H(HRecord::new(source, name, value)))
 }
