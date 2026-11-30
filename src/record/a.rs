@@ -1,3 +1,5 @@
+use std::io;
+
 use bytes::Bytes;
 
 use crate::{Text, Tlc};
@@ -36,6 +38,17 @@ impl ARecord {
             serial,
             extra_data,
         })
+    }
+
+    pub(crate) fn write(&self, out: &mut impl io::Write) -> io::Result<()> {
+        out.write_all(b"A")?;
+        out.write_all(self.manufacturer.as_bytes())?;
+        out.write_all(self.serial.as_bytes())?;
+        if let Some(extra_data) = &self.extra_data {
+            out.write_all(b"-")?;
+            out.write_all(extra_data.as_bytes())?;
+        }
+        Ok(())
     }
 }
 
