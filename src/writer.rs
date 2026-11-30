@@ -39,6 +39,19 @@ pub enum InvalidRecord {
     /// reader rejects.
     #[error("the time zone offset isn't a multiple of 15 minutes")]
     TimeZoneOffset,
+    /// A time with a fraction of a second, which the time field of a B record
+    /// can't hold.
+    #[error("the time of the B record has a fraction of a second")]
+    FractionalSecond,
+    /// A latitude that isn't finite or is beyond 90 degrees.
+    #[error("the latitude isn't between -90 and 90 degrees")]
+    Latitude,
+    /// A longitude that isn't finite or is beyond 180 degrees.
+    #[error("the longitude isn't between -180 and 180 degrees")]
+    Longitude,
+    /// An altitude below -9999, which 5 bytes can't hold.
+    #[error("the altitude is below -9999")]
+    Altitude,
 }
 
 impl<W: io::Write> Writer<W> {
@@ -50,6 +63,7 @@ impl<W: io::Write> Writer<W> {
     pub fn write(&mut self, record: &Record) -> Result<(), WriteError> {
         match record {
             Record::A(record) => record.write(&mut self.inner)?,
+            Record::B(record) => record.write(&mut self.inner)?,
             Record::H(record) => record.write(&mut self.inner)?,
             Record::L(record) => record.write(&mut self.inner)?,
         }

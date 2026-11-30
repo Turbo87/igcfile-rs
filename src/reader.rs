@@ -1,6 +1,6 @@
 use bytes::Bytes;
 
-use crate::{ARecord, HRecord, LRecord, Policy, Record};
+use crate::{ARecord, BRecord, HRecord, LRecord, Policy, Record};
 
 /// Reads the lines of a whole IGC file.
 ///
@@ -15,7 +15,7 @@ pub struct Reader {
 }
 
 /// A line that holds a record.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Line {
     /// The number of the line in the file, from 1.
     pub number: usize,
@@ -108,6 +108,7 @@ impl Reader {
         let rest = content.slice(1..);
         match content[0] {
             b'A' => self.read_a_record(&rest).map(Record::A),
+            b'B' => BRecord::parse(&rest).map(Record::B),
             b'H' => HRecord::parse(&rest, policy.h_record()).map(Record::H),
             b'L' => LRecord::parse(&rest, policy.allow_nonstandard_codes).map(Record::L),
             _ => Err(LineErrorKind::Malformed),

@@ -1,6 +1,6 @@
 use igcfile::{
-    ARecord, AltitudeDatum, Date, FlightDate, HRecord, HSource, HValue, LRecord, Policy, Reader,
-    Record, Text, Tlc, Writer,
+    ARecord, AltitudeDatum, BRecord, Date, FlightDate, HRecord, HSource, HValue, LRecord, Policy,
+    Reader, Record, Text, Time, Tlc, Writer,
 };
 use proptest::prelude::*;
 
@@ -118,8 +118,35 @@ fn l_record() -> impl Strategy<Value = Record> {
     fields.prop_map(|(source, text)| Record::L(LRecord { source, text }))
 }
 
+/// A coordinate in degrees from a whole number of thousandths of a minute, as
+/// the reader computes it, so that it reads back exactly.
+fn coordinate(max_degrees: u32) -> impl Strategy<Value = f64> {
+    let thousandths = 0..=max_degrees * 60_000;
+    (any::<bool>(), thousandths).prop_map(|(negative, thousandths)| {
+        let degrees = f64::from(thousandths) / 60_000.0;
+        if negative { -degrees } else { degrees }
+    })
+}
+
+fn b_record() -> impl Strategy<Value = Record> {
+    let time = (0u8..24, 0u8..60, 0u8..60);
+    let time = time.prop_map(|(hour, minute, second)| Time::new(hour, minute, second).unwrap());
+    let position = (coordinate(90), coordinate(180), any::<bool>());
+    let altitudes = (-9999i16.., -9999i16..);
+    (time, position, altitudes).prop_map(|(time, (latitude, longitude, valid), altitudes)| {
+        Record::B(BRecord {
+            time,
+            latitude,
+            longitude,
+            valid,
+            pressure_altitude: altitudes.0,
+            gnss_altitude: altitudes.1,
+        })
+    })
+}
+
 fn record() -> impl Strategy<Value = Record> {
-    prop_oneof![a_record(), h_record(), l_record()]
+    prop_oneof![a_record(), b_record(), h_record(), l_record()]
 }
 
 proptest! {

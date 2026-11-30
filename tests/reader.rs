@@ -1,7 +1,7 @@
 use bytes::Bytes;
 use igcfile::{
-    ARecord, AltitudeDatum, Date, FlightDate, HRecord, HSource, HValue, LRecord, Line, LineError,
-    LineErrorKind, Policy, Reader, Record, Text, Tlc, Violation,
+    ARecord, AltitudeDatum, BRecord, Date, FlightDate, HRecord, HSource, HValue, LRecord, Line,
+    LineError, LineErrorKind, Policy, Reader, Record, Text, Time, Tlc, Violation,
 };
 
 type Item = Result<Line, LineError>;
@@ -444,4 +444,71 @@ fn lenient_reads_unparsable_known_headers_as_other() {
     let source = HSource::FlightRecorder;
     let date = h_line(1, source, Some("DATE"), date);
     assert_eq!(lines, [date, h_line(2, source, None, accuracy)]);
+}
+
+fn b_line(number: usize, record: BRecord) -> Item {
+    let record = Record::B(record);
+    Ok(Line { number, record })
+}
+
+#[test]
+fn reads_b_records() {
+    let input = b"B1101355206343N00006198WA0058700558\r\nB2359593330000S18000000EV-0012-9999\r\n";
+    let north_west = BRecord {
+        time: Time::new(11, 1, 35).unwrap(),
+        latitude: (52.0 * 60_000.0 + 6_343.0) / 60_000.0,
+        longitude: -6_198.0 / 60_000.0,
+        valid: true,
+        pressure_altitude: 587,
+        gnss_altitude: 558,
+    };
+    let south_east = BRecord {
+        time: Time::new(23, 59, 59).unwrap(),
+        latitude: -33.5,
+        longitude: 180.0,
+        valid: false,
+        pressure_altitude: -12,
+        gnss_altitude: -9999,
+    };
+    let expected = [b_line(1, north_west), b_line(2, south_east)];
+    assert_eq!(read(input, Policy::strict()), expected);
+    assert_eq!(read(input, Policy::lenient()), expected);
+}
+
+#[test]
+fn b_records_with_invalid_values_are_malformed() {
+    let lines = [
+        "B2400005206343N00006198WA0058700558",
+        "B1160005206343N00006198WA0058700558",
+        "B1101605206343N00006198WA0058700558",
+        "B1101359000001N00006198WA0058700558",
+        "B1101355260000N00006198WA0058700558",
+        "B1101355206343N18000001WA0058700558",
+        "B1101355206343N00060000WA0058700558",
+        "B1101355206343X00006198WA0058700558",
+        "B1101355206343N00006198XA0058700558",
+        "B1101355206343N00006198WX0058700558",
+        "B1101355206343N00006198WA3276800558",
+    ];
+    for line in lines {
+        let lines = read(format!("{line}\r\n").as_bytes(), Policy::lenient());
+        assert_eq!(lines, [malformed(1, b'B')], "{line}");
+    }
+}
+
+#[test]
+fn b_records_with_misformatted_numbers_are_malformed() {
+    let lines = [
+        "B 101355206343N00006198WA0058700558",
+        "B1101355206343N00006198WA  58700558",
+        "B1101355206343N00006198WA+058700558",
+        "B1101355206343N00006198WA0-58700558",
+        "B1101355206343N00006198WA0058700558X",
+        "B1101355206343N00006198WA005870055",
+        "B1101355206343N00006198WA00587-10000",
+    ];
+    for line in lines {
+        let lines = read(format!("{line}\r\n").as_bytes(), Policy::lenient());
+        assert_eq!(lines, [malformed(1, b'B')], "{line}");
+    }
 }

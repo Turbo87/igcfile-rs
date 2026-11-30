@@ -1,8 +1,8 @@
 use std::io;
-use std::str::FromStr;
 
 use bytes::Bytes;
 
+use super::number;
 use crate::{Date, InvalidRecord, LineErrorKind, Text, Tlc, Violation, WriteError};
 
 /// The first year that a two-digit DTE year stands for, which reads `93` as
@@ -386,12 +386,4 @@ fn write_time_zone_offset(minutes: i16, out: &mut impl io::Write) -> io::Result<
         _ if hundredths % 10 == 0 => write!(out, "{sign}{hours}.{}", hundredths / 10),
         _ => write!(out, "{sign}{hours}.{hundredths:02}"),
     }
-}
-
-/// The number that `digits` spell, or `None` unless they are all ASCII digits.
-fn number<T: FromStr>(digits: &[u8]) -> Option<T> {
-    if !digits.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    str::from_utf8(digits).ok()?.parse().ok()
 }

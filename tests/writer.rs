@@ -1,8 +1,8 @@
 use std::assert_matches;
 
 use igcfile::{
-    ARecord, AltitudeDatum, Date, FlightDate, HRecord, HSource, HValue, InvalidRecord, LRecord,
-    Record, Text, Tlc, WriteError, Writer,
+    ARecord, AltitudeDatum, BRecord, Date, FlightDate, HRecord, HSource, HValue, InvalidRecord,
+    LRecord, Record, Text, Time, Tlc, WriteError, Writer,
 };
 
 fn a_record(
@@ -151,4 +151,73 @@ fn rejects_typed_h_values_that_the_reader_would_read_differently() {
     let offset = InvalidRecord::TimeZoneOffset;
     let rejected = rejection(&record(HValue::TimeZoneOffset(3)));
     assert_matches!(rejected, WriteError::Invalid(error) if error == offset);
+}
+
+fn b_record(latitude: f64, longitude: f64) -> BRecord {
+    BRecord {
+        time: Time::new(11, 1, 35).unwrap(),
+        latitude,
+        longitude,
+        valid: true,
+        pressure_altitude: 587,
+        gnss_altitude: 558,
+    }
+}
+
+#[test]
+fn writes_b_records() {
+    let record = b_record((52.0 * 60_000.0 + 6_343.0) / 60_000.0, -6_198.0 / 60_000.0);
+    let line = b"B1101355206343N00006198WA0058700558\r\n";
+    assert_eq!(write(&Record::B(record)), line);
+    let record = BRecord {
+        time: Time::new(23, 59, 59).unwrap(),
+        valid: false,
+        pressure_altitude: -12,
+        gnss_altitude: -9999,
+        ..b_record(-33.5, 180.0)
+    };
+    let line = b"B2359593330000S18000000EV-0012-9999\r\n";
+    assert_eq!(write(&Record::B(record)), line);
+}
+
+#[test]
+fn rounds_coordinates_once_to_thousandths_of_a_minute() {
+    let record = b_record(0.999_999_999, -179.999_999_9);
+    let line = b"B1101350100000N18000000WA0058700558\r\n";
+    assert_eq!(write(&Record::B(record)), line);
+    let record = b_record(-0.000_000_1, 0.000_008_4);
+    let line = b"B1101350000000S00000001EA0058700558\r\n";
+    assert_eq!(write(&Record::B(record)), line);
+}
+
+#[test]
+fn rejects_b_records_that_the_line_cant_hold() {
+    let latitude = InvalidRecord::Latitude;
+    for value in [f64::NAN, f64::INFINITY, 90.000_01, -90.000_01] {
+        let rejected = rejection(&Record::B(b_record(value, 0.0)));
+        assert_matches!(rejected, WriteError::Invalid(error) if error == latitude, "{value}");
+    }
+    let longitude = InvalidRecord::Longitude;
+    for value in [f64::NAN, f64::NEG_INFINITY, 180.000_01, -180.000_01] {
+        let rejected = rejection(&Record::B(b_record(0.0, value)));
+        assert_matches!(rejected, WriteError::Invalid(error) if error == longitude, "{value}");
+    }
+    let altitude = InvalidRecord::Altitude;
+    let record = BRecord {
+        pressure_altitude: -10_000,
+        ..b_record(0.0, 0.0)
+    };
+    assert_matches!(rejection(&Record::B(record)), WriteError::Invalid(error) if error == altitude);
+    let record = BRecord {
+        gnss_altitude: -10_000,
+        ..b_record(0.0, 0.0)
+    };
+    assert_matches!(rejection(&Record::B(record)), WriteError::Invalid(error) if error == altitude);
+    let fraction = InvalidRecord::FractionalSecond;
+    let time = Time::new(11, 1, 35).unwrap().with_nanosecond(1).unwrap();
+    let record = BRecord {
+        time,
+        ..b_record(0.0, 0.0)
+    };
+    assert_matches!(rejection(&Record::B(record)), WriteError::Invalid(error) if error == fraction);
 }
