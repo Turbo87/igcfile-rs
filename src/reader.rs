@@ -15,6 +15,8 @@ pub struct Reader {
     position: usize,
     line_number: usize,
     policy: Policy,
+    /// The declaration of the last I record that wasn't a line error.
+    fix_declaration: Arc<ExtensionRecord>,
 }
 
 /// A line that holds a record.
@@ -73,6 +75,8 @@ pub enum Violation {
     DuplicateExtensionCodes,
     #[error("an extension byte position has 3 digits")]
     ThreeDigitBytePositions,
+    #[error("the length of the extensions differs from the declaration")]
+    ExtensionLengthMismatch,
 }
 
 impl Reader {
@@ -82,6 +86,7 @@ impl Reader {
             position: 0,
             line_number: 0,
             policy,
+            fix_declaration: Arc::default(),
         }
     }
 
@@ -117,7 +122,11 @@ impl Reader {
         let rest = content.slice(1..);
         match content[0] {
             b'A' => self.read_a_record(&rest).map(Record::A),
-            b'B' => BRecord::parse(&rest).map(Record::B),
+            b'B' => {
+                let declaration = &self.fix_declaration;
+                let allow_mismatch = policy.allow_extension_length_mismatch;
+                BRecord::parse(&rest, declaration, allow_mismatch).map(Record::B)
+            }
             b'H' => HRecord::parse(&rest, policy.h_record()).map(Record::H),
             b'I' => {
                 let policy = policy.extension_record();
@@ -158,6 +167,9 @@ impl Iterator for Reader {
                 return Some(Err(error(None, blank)));
             };
             let line = self.read_record(&content, crlf);
+            if let Ok(Record::I(declaration)) = &line {
+                self.fix_declaration = declaration.clone();
+            }
             let line = line.map(|record| Line { number, record });
             return Some(line.map_err(|kind| error(Some(record_type), kind)));
         }

@@ -21,6 +21,7 @@ pub struct Policy {
     pub(crate) allow_extension_gaps: bool,
     pub(crate) allow_duplicate_extension_codes: bool,
     pub(crate) allow_three_digit_byte_positions: bool,
+    pub(crate) allow_extension_length_mismatch: bool,
 }
 
 impl Policy {
@@ -40,6 +41,7 @@ impl Policy {
             allow_extension_gaps: false,
             allow_duplicate_extension_codes: false,
             allow_three_digit_byte_positions: false,
+            allow_extension_length_mismatch: false,
         }
     }
 
@@ -60,6 +62,7 @@ impl Policy {
             allow_extension_gaps: true,
             allow_duplicate_extension_codes: true,
             allow_three_digit_byte_positions: true,
+            allow_extension_length_mismatch: true,
         }
     }
 
@@ -146,6 +149,13 @@ impl Policy {
     /// write with 3 digits.
     pub const fn allow_three_digit_byte_positions(mut self, allow: bool) -> Policy {
         self.allow_three_digit_byte_positions = allow;
+        self
+    }
+
+    /// A B record whose extensions differ in length from the declaration of
+    /// the I record, which then returns `None` for every extension lookup.
+    pub const fn allow_extension_length_mismatch(mut self, allow: bool) -> Policy {
+        self.allow_extension_length_mismatch = allow;
         self
     }
 

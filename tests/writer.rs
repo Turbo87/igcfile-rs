@@ -2,8 +2,8 @@ use std::assert_matches;
 use std::sync::Arc;
 
 use igcfile::{
-    ARecord, AltitudeDatum, BRecord, Date, ExtensionEntry, ExtensionRecord, FlightDate, HRecord,
-    HSource, HValue, InvalidRecord, LRecord, Record, Text, Time, Tlc, WriteError, Writer,
+    ARecord, AltitudeDatum, BRecord, Date, ExtensionEntry, ExtensionRecord, Extensions, FlightDate,
+    HRecord, HSource, HValue, InvalidRecord, LRecord, Record, Text, Time, Tlc, WriteError, Writer,
 };
 
 fn a_record(
@@ -162,6 +162,7 @@ fn b_record(latitude: f64, longitude: f64) -> BRecord {
         valid: true,
         pressure_altitude: 587,
         gnss_altitude: 558,
+        extensions: Extensions::default(),
     }
 }
 
@@ -245,4 +246,40 @@ fn writes_i_records_with_one_based_byte_positions() {
 fn writes_byte_positions_above_99_with_three_digits() {
     let record = i_record(&[(b"ABC", 0, 62), (b"DEF", 62, 3), (b"GHI", 65, 3)]);
     assert_eq!(write(&record), b"I033697ABC98100DEF101103GHI\r\n");
+}
+
+fn extended_b_record(extensions: Extensions) -> Record {
+    Record::B(BRecord {
+        extensions,
+        ..b_record(0.0, 0.0)
+    })
+}
+
+#[test]
+fn writes_b_record_extensions_as_they_are() {
+    let declaration = Arc::new(ExtensionRecord::contiguous([(Tlc::FXA, 3)]).unwrap());
+    let mut writer = Writer::new(Vec::new());
+    writer.write(&Record::I(declaration.clone())).unwrap();
+    let extensions = Extensions::new(declaration, &b"012"[..]).unwrap();
+    writer.write(&extended_b_record(extensions)).unwrap();
+    let equal = Arc::new(ExtensionRecord::contiguous([(Tlc::FXA, 3)]).unwrap());
+    let mismatch = Extensions::new_lenient(equal, &b"0?"[..]).unwrap();
+    writer.write(&extended_b_record(mismatch)).unwrap();
+    let lines = b"I013638FXA\r\nB1101350000000N00000000EA0058700558012\r\nB1101350000000N00000000EA00587005580?\r\n";
+    assert_eq!(writer.into_inner(), lines);
+}
+
+#[test]
+fn rejects_b_record_extensions_that_the_last_i_record_doesnt_declare() {
+    let declaration = Arc::new(ExtensionRecord::contiguous([(Tlc::FXA, 3)]).unwrap());
+    let extensions = Extensions::new(declaration.clone(), &b"012"[..]).unwrap();
+    let undeclared = InvalidRecord::UndeclaredExtensions;
+    let rejected = rejection(&extended_b_record(extensions));
+    assert_matches!(rejected, WriteError::Invalid(error) if error == undeclared);
+
+    let mut writer = Writer::new(Vec::new());
+    writer.write(&Record::I(declaration)).unwrap();
+    let error = writer.write(&extended_b_record(Extensions::default()));
+    assert_matches!(error, Err(WriteError::Invalid(error)) if error == undeclared);
+    assert_eq!(writer.into_inner(), b"I013638FXA\r\n");
 }

@@ -1,6 +1,10 @@
 use std::collections::HashSet;
 use std::io;
 use std::iter;
+use std::ops::Range;
+use std::sync::Arc;
+
+use bytes::Bytes;
 
 use super::number;
 use crate::{LineErrorKind, Tlc, Violation};
@@ -13,7 +17,7 @@ const MAX_ENTRIES: usize = 99;
 ///
 /// Offsets count from 0 at the first byte after the fixed fields, so the same
 /// entry describes an I record from byte 36 and a J or M record from byte 8.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct ExtensionRecord {
     entries: Vec<ExtensionEntry>,
 }
@@ -44,6 +48,27 @@ pub enum InvalidExtensionRecord {
     TooManyEntries,
     #[error("the extension starts beyond offset 255")]
     OffsetOverflow,
+}
+
+/// The extensions of a B, K or N record, which pair the bytes after the fixed
+/// fields with the declaration of the I, J or M record before it.
+///
+/// The bytes never hold a byte below 0x20. When their length differs from the
+/// declaration, the positions of the extensions are unreliable, so every
+/// lookup returns `None` and [`Extensions::iter()`] yields nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Extensions {
+    declaration: Arc<ExtensionRecord>,
+    bytes: Bytes,
+}
+
+/// The reason bytes don't form [`Extensions`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum InvalidExtensions {
+    #[error("the extensions hold a byte below 0x20")]
+    ControlByte,
+    #[error("the length of the extensions differs from the declaration")]
+    LengthMismatch,
 }
 
 /// The deviations from the specification that [`ExtensionRecord::parse()`]
@@ -157,6 +182,71 @@ impl ExtensionEntry {
     /// The offset of the first byte after the extension.
     fn end(&self) -> u16 {
         u16::from(self.offset) + u16::from(self.width)
+    }
+
+    fn range(&self) -> Range<usize> {
+        usize::from(self.offset)..usize::from(self.end())
+    }
+}
+
+impl Extensions {
+    /// Bytes as long as the declaration declares.
+    pub fn new(
+        declaration: Arc<ExtensionRecord>,
+        bytes: impl Into<Bytes>,
+    ) -> Result<Extensions, InvalidExtensions> {
+        let extensions = Extensions::new_lenient(declaration, bytes)?;
+        if !extensions.has_declared_length() {
+            return Err(InvalidExtensions::LengthMismatch);
+        }
+        Ok(extensions)
+    }
+
+    /// Bytes of any length, whose extensions are then unavailable unless the
+    /// length matches the declaration.
+    pub fn new_lenient(
+        declaration: Arc<ExtensionRecord>,
+        bytes: impl Into<Bytes>,
+    ) -> Result<Extensions, InvalidExtensions> {
+        let bytes = bytes.into();
+        if bytes.iter().any(|&byte| byte < 0x20) {
+            return Err(InvalidExtensions::ControlByte);
+        }
+        Ok(Extensions { declaration, bytes })
+    }
+
+    pub fn declaration(&self) -> &Arc<ExtensionRecord> {
+        &self.declaration
+    }
+
+    /// The bytes after the fixed fields, as the record holds them.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The bytes of the first extension with the code.
+    pub fn get_bytes(&self, code: Tlc) -> Option<&[u8]> {
+        let mut values = self.iter();
+        values
+            .find(|&(entry_code, _)| entry_code == code)
+            .map(|(_, bytes)| bytes)
+    }
+
+    /// The codes and bytes of the extensions in declaration order.
+    pub fn iter(&self) -> impl Iterator<Item = (Tlc, &[u8])> {
+        let entries = if self.has_declared_length() {
+            self.declaration.entries()
+        } else {
+            &[]
+        };
+        entries
+            .iter()
+            .map(|entry| (entry.code, &self.bytes[entry.range()]))
+    }
+
+    pub(crate) fn has_declared_length(&self) -> bool {
+        let last_entry = self.declaration.entries.last();
+        self.bytes.len() == last_entry.map_or(0, |entry| entry.range().end)
     }
 }
 

@@ -1,12 +1,15 @@
 use std::io;
+use std::sync::Arc;
 
-use crate::Record;
 use crate::record::b::FIRST_EXTENSION_BYTE;
+use crate::{ExtensionRecord, Record};
 
 /// Writes records as the lines of an IGC file, each ending with CRLF.
 #[derive(Debug)]
 pub struct Writer<W> {
     inner: W,
+    /// The declaration of the last I record written.
+    fix_declaration: Arc<ExtensionRecord>,
 }
 
 /// The error for a record that the writer didn't write.
@@ -53,22 +56,36 @@ pub enum InvalidRecord {
     /// An altitude below -9999, which 5 bytes can't hold.
     #[error("the altitude is below -9999")]
     Altitude,
+    /// Extensions whose declaration differs from that of the last I record
+    /// written, or from the empty one before the first I record.
+    #[error("the extensions don't follow the declaration of the last I record")]
+    UndeclaredExtensions,
 }
 
 impl<W: io::Write> Writer<W> {
     pub fn new(inner: W) -> Writer<W> {
-        Writer { inner }
+        Writer {
+            inner,
+            fix_declaration: Arc::default(),
+        }
     }
 
     /// Writes the record and its CRLF, or nothing when the record is invalid.
     pub fn write(&mut self, record: &Record) -> Result<(), WriteError> {
         match record {
             Record::A(record) => record.write(&mut self.inner)?,
-            Record::B(record) => record.write(&mut self.inner)?,
+            Record::B(record) => {
+                // `Arc` compares pointers before values, since the record is `Eq`.
+                if *record.extensions.declaration() != self.fix_declaration {
+                    return Err(InvalidRecord::UndeclaredExtensions.into());
+                }
+                record.write(&mut self.inner)?;
+            }
             Record::H(record) => record.write(&mut self.inner)?,
             Record::I(record) => {
                 self.inner.write_all(b"I")?;
                 record.write(&mut self.inner, FIRST_EXTENSION_BYTE)?;
+                self.fix_declaration = record.clone();
             }
             Record::L(record) => record.write(&mut self.inner)?,
         }

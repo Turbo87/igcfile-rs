@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use igcfile::{
-    ARecord, AltitudeDatum, BRecord, Date, ExtensionEntry, ExtensionRecord, FlightDate, HRecord,
-    HSource, HValue, LRecord, Policy, Reader, Record, Text, Time, Tlc, Writer,
+    ARecord, AltitudeDatum, BRecord, Date, ExtensionEntry, ExtensionRecord, Extensions, FlightDate,
+    HRecord, HSource, HValue, LRecord, Policy, Reader, Record, Text, Time, Tlc, Writer,
 };
 use proptest::prelude::*;
 
@@ -130,27 +130,54 @@ fn coordinate(max_degrees: u32) -> impl Strategy<Value = f64> {
     })
 }
 
-fn b_record() -> impl Strategy<Value = Record> {
+/// A B record without extensions.
+fn fix() -> impl Strategy<Value = BRecord> {
     let time = (0u8..24, 0u8..60, 0u8..60);
     let time = time.prop_map(|(hour, minute, second)| Time::new(hour, minute, second).unwrap());
     let position = (coordinate(90), coordinate(180), any::<bool>());
     let altitudes = (-9999i16.., -9999i16..);
     (time, position, altitudes).prop_map(|(time, (latitude, longitude, valid), altitudes)| {
-        Record::B(BRecord {
+        BRecord {
             time,
             latitude,
             longitude,
             valid,
             pressure_altitude: altitudes.0,
             gnss_altitude: altitudes.1,
+            extensions: Extensions::default(),
+        }
+    })
+}
+
+/// An I record and B records whose extensions it declares, some of them with
+/// a length that differs from the declaration.
+fn extended_fixes() -> impl Strategy<Value = Vec<Record>> {
+    declaration().prop_flat_map(|declaration| {
+        let last_entry = declaration.entries().last();
+        let length = last_entry.map_or(0, |entry| {
+            usize::from(entry.offset) + usize::from(entry.width)
+        });
+        let bytes = prop_oneof![
+            3 => proptest::string::string_regex(&format!("[ -}}]{{{length}}}")).unwrap(),
+            1 => proptest::string::string_regex("[ -}]{0,20}").unwrap(),
+        ];
+        let fixes = proptest::collection::vec((fix(), bytes), 1..3);
+        fixes.prop_map(move |fixes| {
+            let mut records = vec![Record::I(declaration.clone())];
+            for (mut fix, bytes) in fixes {
+                let extensions = Extensions::new_lenient(declaration.clone(), bytes);
+                fix.extensions = extensions.unwrap();
+                records.push(Record::B(fix));
+            }
+            records
         })
     })
 }
 
-/// An I record whose entries leave gaps and reach beyond byte 99, which needs
-/// 3-digit byte positions. Wide entries and gaps test that the reader splits
-/// such positions correctly.
-fn i_record() -> impl Strategy<Value = Record> {
+/// A declaration whose entries leave gaps and reach beyond byte 99, which
+/// needs 3-digit byte positions. Wide entries and gaps test that the reader
+/// splits such positions correctly.
+fn declaration() -> impl Strategy<Value = Arc<ExtensionRecord>> {
     let gap = prop_oneof![4 => 0u8..3, 1 => 0u8..=100];
     let width = prop_oneof![4 => 1u8..=40, 1 => 1u8..=255];
     let entry = (tlc(), gap, width);
@@ -167,22 +194,29 @@ fn i_record() -> impl Strategy<Value = Record> {
             })
         });
         let entries: Option<Vec<_>> = entries.collect();
-        let record = ExtensionRecord::new_lenient(entries?).unwrap();
-        Some(Record::I(Arc::new(record)))
+        Some(Arc::new(ExtensionRecord::new_lenient(entries?).unwrap()))
     })
 }
 
 fn record() -> impl Strategy<Value = Record> {
-    prop_oneof![a_record(), b_record(), h_record(), i_record(), l_record()]
+    let b_record = fix().prop_map(Record::B);
+    let i_record = declaration().prop_map(Record::I);
+    prop_oneof![a_record(), b_record, h_record(), i_record, l_record()]
+}
+
+fn records() -> impl Strategy<Value = Vec<Record>> {
+    prop_oneof![record().prop_map(|record| vec![record]), extended_fixes()]
 }
 
 proptest! {
     #[test]
-    fn reading_what_the_writer_wrote_gives_back_the_records(record in record()) {
+    fn reading_what_the_writer_wrote_gives_back_the_records(records in records()) {
         let mut writer = Writer::new(Vec::new());
-        writer.write(&record).unwrap();
+        for record in &records {
+            writer.write(record).unwrap();
+        }
         let reader = Reader::new(writer.into_inner(), Policy::lenient());
-        let records: Vec<_> = reader.map(|line| line.unwrap().record).collect();
-        prop_assert_eq!(records, [record]);
+        let read: Vec<_> = reader.map(|line| line.unwrap().record).collect();
+        prop_assert_eq!(read, records);
     }
 }

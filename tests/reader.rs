@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use igcfile::{
-    ARecord, AltitudeDatum, BRecord, Date, ExtensionEntry, ExtensionRecord, FlightDate, HRecord,
-    HSource, HValue, LRecord, Line, LineError, LineErrorKind, Policy, Reader, Record, Text, Time,
-    Tlc, Violation,
+    ARecord, AltitudeDatum, BRecord, Date, ExtensionEntry, ExtensionRecord, Extensions, FlightDate,
+    HRecord, HSource, HValue, LRecord, Line, LineError, LineErrorKind, Policy, Reader, Record,
+    Text, Time, Tlc, Violation,
 };
 
 type Item = Result<Line, LineError>;
@@ -464,6 +464,7 @@ fn reads_b_records() {
         valid: true,
         pressure_altitude: 587,
         gnss_altitude: 558,
+        extensions: Extensions::default(),
     };
     let south_east = BRecord {
         time: Time::new(23, 59, 59).unwrap(),
@@ -472,6 +473,7 @@ fn reads_b_records() {
         valid: false,
         pressure_altitude: -12,
         gnss_altitude: -9999,
+        extensions: Extensions::default(),
     };
     let expected = [b_line(1, north_west), b_line(2, south_east)];
     assert_eq!(read(input, Policy::strict()), expected);
@@ -506,9 +508,7 @@ fn b_records_with_misformatted_numbers_are_malformed() {
         "B1101355206343N00006198WA  58700558",
         "B1101355206343N00006198WA+058700558",
         "B1101355206343N00006198WA0-58700558",
-        "B1101355206343N00006198WA0058700558X",
         "B1101355206343N00006198WA005870055",
-        "B1101355206343N00006198WA00587-10000",
     ];
     for line in lines {
         let lines = read(format!("{line}\r\n").as_bytes(), Policy::lenient());
@@ -630,5 +630,85 @@ fn each_i_record_setting_allows_only_its_deviation() {
                 "setting {allowed}, line {index}"
             );
         }
+    }
+}
+
+const FIX: &str = "B1101355206343N00006198WA0058700558";
+
+fn declaration(entries: &[(Tlc, u8)]) -> Arc<ExtensionRecord> {
+    Arc::new(ExtensionRecord::contiguous(entries.iter().copied()).unwrap())
+}
+
+fn extended_b_line(number: usize, extensions: Extensions) -> Item {
+    let record = BRecord {
+        time: Time::new(11, 1, 35).unwrap(),
+        latitude: (52.0 * 60_000.0 + 6_343.0) / 60_000.0,
+        longitude: -6_198.0 / 60_000.0,
+        valid: true,
+        pressure_altitude: 587,
+        gnss_altitude: 558,
+        extensions,
+    };
+    b_line(number, record)
+}
+
+#[test]
+fn reads_b_record_extensions_as_the_last_i_record_declares_them() {
+    let input = format!("I023638FXA3941ENL\r\n{FIX}012345\r\nI013638FXA\r\n{FIX}678\r\n");
+    let first = declaration(&[(Tlc::FXA, 3), (Tlc::ENL, 3)]);
+    let second = declaration(&[(Tlc::FXA, 3)]);
+    let extensions = Extensions::new(first.clone(), &b"012345"[..]).unwrap();
+    let replaced = Extensions::new(second.clone(), &b"678"[..]).unwrap();
+    let expected = [
+        Ok(Line {
+            number: 1,
+            record: Record::I(first),
+        }),
+        extended_b_line(2, extensions),
+        Ok(Line {
+            number: 3,
+            record: Record::I(second),
+        }),
+        extended_b_line(4, replaced),
+    ];
+    assert_eq!(read(input.as_bytes(), Policy::strict()), expected);
+}
+
+#[test]
+fn i_records_with_errors_leave_the_previous_declaration_active() {
+    let input = format!("I0136\r\n{FIX}\r\nI013638FXA\r\nI023638FXA4042ENL\r\n{FIX}012\r\n");
+    let lines = read(input.as_bytes(), Policy::strict());
+    assert_eq!(lines[0], malformed(1, b'I'));
+    assert_eq!(lines[1], extended_b_line(2, Extensions::default()));
+    let gaps = violation(4, Some(b'I'), Violation::ExtensionGaps);
+    let declaration = declaration(&[(Tlc::FXA, 3)]);
+    let extensions = Extensions::new(declaration, &b"012"[..]).unwrap();
+    assert_eq!(lines[3..], [gaps, extended_b_line(5, extensions)]);
+}
+
+#[test]
+fn extension_length_mismatches_violate_strict() {
+    let input = format!("{FIX}X\r\nI013638FXA\r\n{FIX}01\r\n{FIX}0123\r\n");
+    let mismatch = |number| violation(number, Some(b'B'), Violation::ExtensionLengthMismatch);
+    let lines = read(input.as_bytes(), Policy::strict());
+    assert_eq!(lines[..1], [mismatch(1)]);
+    assert_eq!(lines[2..], [mismatch(3), mismatch(4)]);
+
+    let lines = read(input.as_bytes(), Policy::lenient());
+    let empty = Arc::new(ExtensionRecord::new([]).unwrap());
+    let extensions = Extensions::new_lenient(empty, &b"X"[..]).unwrap();
+    assert_eq!(lines[0], extended_b_line(1, extensions));
+    let declaration = declaration(&[(Tlc::FXA, 3)]);
+    for (index, bytes) in [(2, &b"01"[..]), (3, b"0123")] {
+        let extensions = Extensions::new_lenient(declaration.clone(), bytes).unwrap();
+        assert_eq!(lines[index], extended_b_line(index + 1, extensions));
+        let Ok(Line {
+            record: Record::B(record),
+            ..
+        }) = &lines[index]
+        else {
+            panic!("{:?}", lines[index]);
+        };
+        assert_eq!(record.extensions.get_bytes(Tlc::FXA), None);
     }
 }

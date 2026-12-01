@@ -9,7 +9,9 @@ pub mod l;
 
 pub use a::ARecord;
 pub use b::BRecord;
-pub use extension::{ExtensionEntry, ExtensionRecord, InvalidExtensionRecord};
+pub use extension::{
+    ExtensionEntry, ExtensionRecord, Extensions, InvalidExtensionRecord, InvalidExtensions,
+};
 pub use h::{AltitudeDatum, FlightDate, HRecord, HSource, HValue};
 pub use l::LRecord;
 

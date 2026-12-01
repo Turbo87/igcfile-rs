@@ -1,10 +1,18 @@
 use std::io;
+use std::sync::Arc;
+
+use bytes::Bytes;
 
 use super::number;
-use crate::{InvalidRecord, LineErrorKind, Time, WriteError};
+use crate::{
+    ExtensionRecord, Extensions, InvalidRecord, LineErrorKind, Time, Violation, WriteError,
+};
 
 /// The number of thousandths of a minute in a degree.
 const THOUSANDTHS_PER_DEGREE: u32 = 60_000;
+
+/// The number of bytes of the fixed fields after the record letter.
+const FIXED_FIELDS_LENGTH: usize = 34;
 
 /// The 1-based byte where the extensions of a B record start.
 pub(crate) const FIRST_EXTENSION_BYTE: u16 = 36;
@@ -28,12 +36,28 @@ pub struct BRecord {
     pub pressure_altitude: i16,
     /// The GNSS altitude in metres against the datum of the ALG header.
     pub gnss_altitude: i16,
+    /// The bytes after the fixed fields, which the last I record declares.
+    pub extensions: Extensions,
 }
 
 impl BRecord {
-    /// The B record read from the bytes after the record letter.
-    pub(crate) fn parse(bytes: &[u8]) -> Result<Self, LineErrorKind> {
-        parse_fields(bytes).ok_or(LineErrorKind::Malformed)
+    /// The B record read from the bytes after the record letter, with the
+    /// extensions that `declaration` declares.
+    pub(crate) fn parse(
+        bytes: &Bytes,
+        declaration: &Arc<ExtensionRecord>,
+        allow_length_mismatch: bool,
+    ) -> Result<Self, LineErrorKind> {
+        let fields = bytes.get(..FIXED_FIELDS_LENGTH);
+        let record = fields.and_then(parse_fields);
+        let mut record = record.ok_or(LineErrorKind::Malformed)?;
+        let extensions = bytes.slice(FIXED_FIELDS_LENGTH..);
+        let extensions = Extensions::new_lenient(declaration.clone(), extensions);
+        record.extensions = extensions.map_err(|_| LineErrorKind::Malformed)?;
+        if !record.extensions.has_declared_length() && !allow_length_mismatch {
+            return Err(LineErrorKind::Policy(Violation::ExtensionLengthMismatch));
+        }
+        Ok(record)
     }
 
     pub(crate) fn write(&self, out: &mut impl io::Write) -> Result<(), WriteError> {
@@ -54,12 +78,13 @@ impl BRecord {
         write_coordinate(out, longitude, 3, hemisphere(self.longitude, b"EW"))?;
         let validity = if self.valid { 'A' } else { 'V' };
         let (pressure, gnss) = (self.pressure_altitude, self.gnss_altitude);
-        Ok(write!(out, "{validity}{pressure:05}{gnss:05}")?)
+        write!(out, "{validity}{pressure:05}{gnss:05}")?;
+        Ok(out.write_all(self.extensions.as_bytes())?)
     }
 }
 
 fn parse_fields(bytes: &[u8]) -> Option<BRecord> {
-    let fields: &[u8; 34] = bytes.try_into().ok()?;
+    let fields: &[u8; FIXED_FIELDS_LENGTH] = bytes.try_into().ok()?;
     let [hour, minute, second] = [&fields[..2], &fields[2..4], &fields[4..6]].map(number);
     let time = Time::new(hour?, minute?, second?).ok()?;
     let valid = match fields[23] {
@@ -74,6 +99,7 @@ fn parse_fields(bytes: &[u8]) -> Option<BRecord> {
         valid,
         pressure_altitude: altitude(&fields[24..29])?,
         gnss_altitude: altitude(&fields[29..])?,
+        extensions: Extensions::default(),
     })
 }
 
