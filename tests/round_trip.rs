@@ -1,6 +1,8 @@
+use std::sync::Arc;
+
 use igcfile::{
-    ARecord, AltitudeDatum, BRecord, Date, FlightDate, HRecord, HSource, HValue, LRecord, Policy,
-    Reader, Record, Text, Time, Tlc, Writer,
+    ARecord, AltitudeDatum, BRecord, Date, ExtensionEntry, ExtensionRecord, FlightDate, HRecord,
+    HSource, HValue, LRecord, Policy, Reader, Record, Text, Time, Tlc, Writer,
 };
 use proptest::prelude::*;
 
@@ -145,8 +147,33 @@ fn b_record() -> impl Strategy<Value = Record> {
     })
 }
 
+/// An I record whose entries leave gaps and reach beyond byte 99, which needs
+/// 3-digit byte positions. Wide entries and gaps test that the reader splits
+/// such positions correctly.
+fn i_record() -> impl Strategy<Value = Record> {
+    let gap = prop_oneof![4 => 0u8..3, 1 => 0u8..=100];
+    let width = prop_oneof![4 => 1u8..=40, 1 => 1u8..=255];
+    let entry = (tlc(), gap, width);
+    let entries = proptest::collection::vec(entry, 0..8);
+    entries.prop_filter_map("offsets above 255", |entries| {
+        let mut next_offset = 0;
+        let entries = entries.into_iter().map(|(code, gap, width)| {
+            let offset = u8::try_from(next_offset + u16::from(gap)).ok()?;
+            next_offset = u16::from(offset) + u16::from(width);
+            Some(ExtensionEntry {
+                code,
+                offset,
+                width,
+            })
+        });
+        let entries: Option<Vec<_>> = entries.collect();
+        let record = ExtensionRecord::new_lenient(entries?).unwrap();
+        Some(Record::I(Arc::new(record)))
+    })
+}
+
 fn record() -> impl Strategy<Value = Record> {
-    prop_oneof![a_record(), b_record(), h_record(), l_record()]
+    prop_oneof![a_record(), b_record(), h_record(), i_record(), l_record()]
 }
 
 proptest! {

@@ -6,6 +6,9 @@ use crate::{InvalidRecord, LineErrorKind, Time, WriteError};
 /// The number of thousandths of a minute in a degree.
 const THOUSANDTHS_PER_DEGREE: u32 = 60_000;
 
+/// The 1-based byte where the extensions of a B record start.
+pub(crate) const FIRST_EXTENSION_BYTE: u16 = 36;
+
 /// The lowest altitude that the 5 bytes of an altitude field hold.
 const MIN_ALTITUDE: i16 = -9999;
 

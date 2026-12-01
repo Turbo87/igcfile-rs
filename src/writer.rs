@@ -1,6 +1,7 @@
 use std::io;
 
 use crate::Record;
+use crate::record::b::FIRST_EXTENSION_BYTE;
 
 /// Writes records as the lines of an IGC file, each ending with CRLF.
 #[derive(Debug)]
@@ -65,6 +66,10 @@ impl<W: io::Write> Writer<W> {
             Record::A(record) => record.write(&mut self.inner)?,
             Record::B(record) => record.write(&mut self.inner)?,
             Record::H(record) => record.write(&mut self.inner)?,
+            Record::I(record) => {
+                self.inner.write_all(b"I")?;
+                record.write(&mut self.inner, FIRST_EXTENSION_BYTE)?;
+            }
             Record::L(record) => record.write(&mut self.inner)?,
         }
         Ok(self.inner.write_all(b"\r\n")?)

@@ -1,12 +1,15 @@
 use std::str::FromStr;
+use std::sync::Arc;
 
 pub mod a;
 pub mod b;
+pub mod extension;
 pub mod h;
 pub mod l;
 
 pub use a::ARecord;
 pub use b::BRecord;
+pub use extension::{ExtensionEntry, ExtensionRecord, InvalidExtensionRecord};
 pub use h::{AltitudeDatum, FlightDate, HRecord, HSource, HValue};
 pub use l::LRecord;
 
@@ -16,6 +19,8 @@ pub enum Record {
     A(ARecord),
     B(BRecord),
     H(HRecord),
+    /// The declaration of the extensions of the B records that follow.
+    I(Arc<ExtensionRecord>),
     L(LRecord),
 }
 

@@ -1,4 +1,5 @@
 use crate::record::a::ARecordParsePolicy;
+use crate::record::extension::ExtensionRecordParsePolicy;
 use crate::record::h::HRecordParsePolicy;
 
 /// The deviations from the IGC specification that a reader accepts.
@@ -17,6 +18,9 @@ pub struct Policy {
     pub(crate) allow_nonstandard_codes: bool,
     pub(crate) allow_nonstandard_h_record_source: bool,
     pub(crate) allow_unparsable_known_headers: bool,
+    pub(crate) allow_extension_gaps: bool,
+    pub(crate) allow_duplicate_extension_codes: bool,
+    pub(crate) allow_three_digit_byte_positions: bool,
 }
 
 impl Policy {
@@ -33,6 +37,9 @@ impl Policy {
             allow_nonstandard_codes: false,
             allow_nonstandard_h_record_source: false,
             allow_unparsable_known_headers: false,
+            allow_extension_gaps: false,
+            allow_duplicate_extension_codes: false,
+            allow_three_digit_byte_positions: false,
         }
     }
 
@@ -50,6 +57,9 @@ impl Policy {
             allow_nonstandard_codes: true,
             allow_nonstandard_h_record_source: true,
             allow_unparsable_known_headers: true,
+            allow_extension_gaps: true,
+            allow_duplicate_extension_codes: true,
+            allow_three_digit_byte_positions: true,
         }
     }
 
@@ -119,6 +129,26 @@ impl Policy {
         self
     }
 
+    /// Gaps between the extensions of an I, J or M record, including a first
+    /// extension that doesn't start right after the fixed fields.
+    pub const fn allow_extension_gaps(mut self, allow: bool) -> Policy {
+        self.allow_extension_gaps = allow;
+        self
+    }
+
+    /// An I, J or M record that declares a code twice.
+    pub const fn allow_duplicate_extension_codes(mut self, allow: bool) -> Policy {
+        self.allow_duplicate_extension_codes = allow;
+        self
+    }
+
+    /// Byte positions above 99 in an I, J or M record, which LXNAV recorders
+    /// write with 3 digits.
+    pub const fn allow_three_digit_byte_positions(mut self, allow: bool) -> Policy {
+        self.allow_three_digit_byte_positions = allow;
+        self
+    }
+
     pub(crate) const fn a_record(&self) -> ARecordParsePolicy {
         ARecordParsePolicy {
             allow_flight_number: self.allow_a_record_flight_number,
@@ -130,6 +160,13 @@ impl Policy {
         HRecordParsePolicy {
             allow_nonstandard_source: self.allow_nonstandard_h_record_source,
             allow_unparsable_known_headers: self.allow_unparsable_known_headers,
+        }
+    }
+    pub(crate) const fn extension_record(&self) -> ExtensionRecordParsePolicy {
+        ExtensionRecordParsePolicy {
+            allow_gaps: self.allow_extension_gaps,
+            allow_duplicate_codes: self.allow_duplicate_extension_codes,
+            allow_three_digit_byte_positions: self.allow_three_digit_byte_positions,
         }
     }
 }

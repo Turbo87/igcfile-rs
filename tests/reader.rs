@@ -1,7 +1,10 @@
+use std::sync::Arc;
+
 use bytes::Bytes;
 use igcfile::{
-    ARecord, AltitudeDatum, BRecord, Date, FlightDate, HRecord, HSource, HValue, LRecord, Line,
-    LineError, LineErrorKind, Policy, Reader, Record, Text, Time, Tlc, Violation,
+    ARecord, AltitudeDatum, BRecord, Date, ExtensionEntry, ExtensionRecord, FlightDate, HRecord,
+    HSource, HValue, LRecord, Line, LineError, LineErrorKind, Policy, Reader, Record, Text, Time,
+    Tlc, Violation,
 };
 
 type Item = Result<Line, LineError>;
@@ -510,5 +513,122 @@ fn b_records_with_misformatted_numbers_are_malformed() {
     for line in lines {
         let lines = read(format!("{line}\r\n").as_bytes(), Policy::lenient());
         assert_eq!(lines, [malformed(1, b'B')], "{line}");
+    }
+}
+
+fn i_line(number: usize, entries: &[(Tlc, u8, u8)]) -> Item {
+    let entries = entries.iter().map(|&(code, offset, width)| ExtensionEntry {
+        code,
+        offset,
+        width,
+    });
+    let record = ExtensionRecord::new_lenient(entries).unwrap();
+    let record = Record::I(Arc::new(record));
+    Ok(Line { number, record })
+}
+
+#[test]
+fn reads_i_records() {
+    let input = b"I033638FXA3941ENL4246TAS\r\nI00\r\nI0136381AB  \r\n";
+    let entries = [(Tlc::FXA, 0, 3), (Tlc::ENL, 3, 3), (Tlc::TAS, 6, 5)];
+    let digit_code = [(Tlc::new(*b"1AB"), 0, 3)];
+    let expected = [i_line(1, &entries), i_line(2, &[]), i_line(3, &digit_code)];
+    assert_eq!(read(input, Policy::strict()), expected);
+    assert_eq!(read(input, Policy::lenient()), expected);
+}
+
+#[test]
+fn malformed_i_records_are_malformed_in_both_presets() {
+    let lines = [
+        "I",
+        "I1",
+        "IA13638FXA",
+        "I013638FX",
+        "I013638fxa",
+        "I0136 38FXA",
+        "I013836FXA",
+        "I013537FXA",
+        "I023638FXA3840ENL",
+        "I023941FXA3638ENL",
+        "I01036038FXA",
+    ];
+    for line in lines {
+        let input = format!("{line}\r\n");
+        for policy in [Policy::strict(), Policy::lenient()] {
+            let lines = read(input.as_bytes(), policy);
+            assert_eq!(lines, [malformed(1, b'I')], "{line}");
+        }
+    }
+}
+
+#[test]
+fn i_records_with_gaps_violate_strict() {
+    let input = b"I023638FXA4042ENL\r\nI013739FXA\r\n";
+    let gaps = violation(1, Some(b'I'), Violation::ExtensionGaps);
+    let first_gap = violation(2, Some(b'I'), Violation::ExtensionGaps);
+    assert_eq!(read(input, Policy::strict()), [gaps, first_gap]);
+    let lines = read(input, Policy::lenient());
+    let gap = i_line(1, &[(Tlc::FXA, 0, 3), (Tlc::ENL, 4, 3)]);
+    assert_eq!(lines, [gap, i_line(2, &[(Tlc::FXA, 1, 3)])]);
+}
+
+#[test]
+fn i_records_whose_count_doesnt_fit_are_malformed_in_both_presets() {
+    let input = b"I033638FXA\r\nI003638FXA\r\nI023638FXA\r\n";
+    let expected = [1, 2, 3].map(|number| malformed(number, b'I'));
+    assert_eq!(read(input, Policy::strict()), expected);
+    assert_eq!(read(input, Policy::lenient()), expected);
+}
+
+#[test]
+fn the_count_tells_which_byte_positions_have_3_digits() {
+    let input = b"I023697ABC98100DEF\r\nI0136100ABC\r\n";
+    let (abc, def) = (Tlc::new(*b"ABC"), Tlc::new(*b"DEF"));
+    let expected = [
+        i_line(1, &[(abc, 0, 62), (def, 62, 3)]),
+        i_line(2, &[(abc, 0, 65)]),
+    ];
+    assert_eq!(read(input, Policy::lenient()), expected);
+}
+
+#[test]
+fn duplicate_i_record_codes_violate_strict() {
+    let input = b"I023638FXA3941FXA\r\n";
+    let duplicate = violation(1, Some(b'I'), Violation::DuplicateExtensionCodes);
+    assert_eq!(read(input, Policy::strict()), [duplicate]);
+    let lines = read(input, Policy::lenient());
+    assert_eq!(lines, [i_line(1, &[(Tlc::FXA, 0, 3), (Tlc::FXA, 3, 3)])]);
+}
+
+#[test]
+fn three_digit_byte_positions_violate_strict() {
+    let input = b"I033697ABC98100DEF101103GHI\r\n";
+    let three_digits = violation(1, Some(b'I'), Violation::ThreeDigitBytePositions);
+    assert_eq!(read(input, Policy::strict()), [three_digits]);
+    let entries = [
+        (Tlc::new(*b"ABC"), 0, 62),
+        (Tlc::new(*b"DEF"), 62, 3),
+        (Tlc::new(*b"GHI"), 65, 3),
+    ];
+    assert_eq!(read(input, Policy::lenient()), [i_line(1, &entries)]);
+}
+
+#[test]
+fn each_i_record_setting_allows_only_its_deviation() {
+    let input = b"I023638FXA4042ENL\r\nI023638FXA3941FXA\r\nI0136100FXA\r\n";
+    let settings = [
+        Policy::strict().allow_extension_gaps(true),
+        Policy::strict().allow_duplicate_extension_codes(true),
+        Policy::strict().allow_three_digit_byte_positions(true),
+    ];
+    for (allowed, policy) in settings.into_iter().enumerate() {
+        let lines = read(input, policy);
+        for (index, line) in lines.iter().enumerate() {
+            assert_eq!(
+                line.is_ok(),
+                index == allowed,
+                "setting {allowed}, line {index}"
+            );
+        }
     }
 }

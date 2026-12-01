@@ -1,8 +1,9 @@
 use std::assert_matches;
+use std::sync::Arc;
 
 use igcfile::{
-    ARecord, AltitudeDatum, BRecord, Date, FlightDate, HRecord, HSource, HValue, InvalidRecord,
-    LRecord, Record, Text, Time, Tlc, WriteError, Writer,
+    ARecord, AltitudeDatum, BRecord, Date, ExtensionEntry, ExtensionRecord, FlightDate, HRecord,
+    HSource, HValue, InvalidRecord, LRecord, Record, Text, Time, Tlc, WriteError, Writer,
 };
 
 fn a_record(
@@ -220,4 +221,28 @@ fn rejects_b_records_that_the_line_cant_hold() {
         ..b_record(0.0, 0.0)
     };
     assert_matches!(rejection(&Record::B(record)), WriteError::Invalid(error) if error == fraction);
+}
+
+fn i_record(entries: &[(&[u8; 3], u8, u8)]) -> Record {
+    let entries = entries.iter().map(|&(code, offset, width)| ExtensionEntry {
+        code: Tlc::new(*code),
+        offset,
+        width,
+    });
+    Record::I(Arc::new(ExtensionRecord::new_lenient(entries).unwrap()))
+}
+
+#[test]
+fn writes_i_records_with_one_based_byte_positions() {
+    let record = i_record(&[(b"FXA", 0, 3), (b"ENL", 3, 3)]);
+    assert_eq!(write(&record), b"I023638FXA3941ENL\r\n");
+    assert_eq!(write(&i_record(&[])), b"I00\r\n");
+    let record = i_record(&[(b"FXA", 1, 3), (b"FXA", 5, 3)]);
+    assert_eq!(write(&record), b"I023739FXA4143FXA\r\n");
+}
+
+#[test]
+fn writes_byte_positions_above_99_with_three_digits() {
+    let record = i_record(&[(b"ABC", 0, 62), (b"DEF", 62, 3), (b"GHI", 65, 3)]);
+    assert_eq!(write(&record), b"I033697ABC98100DEF101103GHI\r\n");
 }

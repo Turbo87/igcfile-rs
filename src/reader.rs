@@ -1,6 +1,9 @@
+use std::sync::Arc;
+
 use bytes::Bytes;
 
-use crate::{ARecord, BRecord, HRecord, LRecord, Policy, Record};
+use crate::record::b::FIRST_EXTENSION_BYTE;
+use crate::{ARecord, BRecord, ExtensionRecord, HRecord, LRecord, Policy, Record};
 
 /// Reads the lines of a whole IGC file.
 ///
@@ -64,6 +67,12 @@ pub enum Violation {
     NonstandardHRecordSource,
     #[error("the DTE, TZN or FXA value doesn't parse")]
     UnparsableKnownHeader,
+    #[error("the extensions aren't back to back from the first byte after the fixed fields")]
+    ExtensionGaps,
+    #[error("an extension code is declared twice")]
+    DuplicateExtensionCodes,
+    #[error("an extension byte position has 3 digits")]
+    ThreeDigitBytePositions,
 }
 
 impl Reader {
@@ -110,6 +119,11 @@ impl Reader {
             b'A' => self.read_a_record(&rest).map(Record::A),
             b'B' => BRecord::parse(&rest).map(Record::B),
             b'H' => HRecord::parse(&rest, policy.h_record()).map(Record::H),
+            b'I' => {
+                let policy = policy.extension_record();
+                let record = ExtensionRecord::parse(&rest, FIRST_EXTENSION_BYTE, policy);
+                record.map(|record| Record::I(Arc::new(record)))
+            }
             b'L' => LRecord::parse(&rest, policy.allow_nonstandard_codes).map(Record::L),
             _ => Err(LineErrorKind::Malformed),
         }

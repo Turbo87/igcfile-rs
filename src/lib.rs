@@ -12,7 +12,8 @@ pub use date_time::{Date, InvalidDate, InvalidTime, Time};
 pub use policy::Policy;
 pub use reader::{Line, LineError, LineErrorKind, Reader, Violation};
 pub use record::{
-    ARecord, AltitudeDatum, BRecord, FlightDate, HRecord, HSource, HValue, LRecord, Record,
+    ARecord, AltitudeDatum, BRecord, ExtensionEntry, ExtensionRecord, FlightDate, HRecord, HSource,
+    HValue, InvalidExtensionRecord, LRecord, Record,
 };
 pub use text::{InvalidText, Text};
 pub use tlc::{InvalidTlc, Tlc};
