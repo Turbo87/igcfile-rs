@@ -43,9 +43,9 @@ pub enum InvalidRecord {
     /// reader rejects.
     #[error("the time zone offset isn't a multiple of 15 minutes")]
     TimeZoneOffset,
-    /// A time with a fraction of a second, which the time field of a B record
-    /// can't hold.
-    #[error("the time of the B record has a fraction of a second")]
+    /// A time with a fraction of a second, which the time field of a B or E
+    /// record can't hold.
+    #[error("the time of the record has a fraction of a second")]
     FractionalSecond,
     /// A latitude that isn't finite or is beyond 90 degrees.
     #[error("the latitude isn't between -90 and 90 degrees")]
@@ -81,6 +81,7 @@ impl<W: io::Write> Writer<W> {
                 }
                 record.write(&mut self.inner)?;
             }
+            Record::E(record) => record.write(&mut self.inner)?,
             Record::H(record) => record.write(&mut self.inner)?,
             Record::I(record) => {
                 self.inner.write_all(b"I")?;

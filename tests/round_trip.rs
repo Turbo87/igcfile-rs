@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use igcfile::{
-    ARecord, AltitudeDatum, BRecord, Date, ExtensionEntry, ExtensionRecord, Extensions, FlightDate,
-    HRecord, HSource, HValue, LRecord, Policy, Reader, Record, Text, Time, Tlc, Writer,
+    ARecord, AltitudeDatum, BRecord, Date, ERecord, ExtensionEntry, ExtensionRecord, Extensions,
+    FlightDate, HRecord, HSource, HValue, LRecord, Policy, Reader, Record, Text, Time, Tlc, Writer,
     split_latitude, split_longitude,
 };
 use proptest::prelude::*;
@@ -115,6 +115,17 @@ fn h_record() -> impl Strategy<Value = Record> {
     fields.prop_map(|(source, name, value)| Record::H(HRecord::new(source, name, value)))
 }
 
+fn time() -> impl Strategy<Value = Time> {
+    let time = (0u8..24, 0u8..60, 0u8..60);
+    time.prop_map(|(hour, minute, second)| Time::new(hour, minute, second).unwrap())
+}
+
+fn e_record() -> impl Strategy<Value = Record> {
+    let code = "[!-~]{3}".prop_map(|code| Tlc::new_lenient(code.as_bytes()).unwrap());
+    let fields = (time(), code, text("[ -}]{0,40}"));
+    fields.prop_map(|(time, code, text)| Record::E(ERecord { time, code, text }))
+}
+
 fn l_record() -> impl Strategy<Value = Record> {
     let source = "[!-~]{3}".prop_map(|code| Tlc::new_lenient(code.as_bytes()).unwrap());
     let fields = (source, text("[ -}]{0,40}"));
@@ -133,11 +144,9 @@ fn coordinate(max_degrees: u32) -> impl Strategy<Value = f64> {
 
 /// A B record without extensions.
 fn fix() -> impl Strategy<Value = BRecord> {
-    let time = (0u8..24, 0u8..60, 0u8..60);
-    let time = time.prop_map(|(hour, minute, second)| Time::new(hour, minute, second).unwrap());
     let position = (coordinate(90), coordinate(180), any::<bool>());
     let altitudes = (-9999i16.., -9999i16..);
-    (time, position, altitudes).prop_map(|(time, (latitude, longitude, valid), altitudes)| {
+    (time(), position, altitudes).prop_map(|(time, (latitude, longitude, valid), altitudes)| {
         BRecord {
             time,
             latitude,
@@ -218,7 +227,14 @@ fn declaration() -> impl Strategy<Value = Arc<ExtensionRecord>> {
 fn record() -> impl Strategy<Value = Record> {
     let b_record = fix().prop_map(Record::B);
     let i_record = declaration().prop_map(Record::I);
-    prop_oneof![a_record(), b_record, h_record(), i_record, l_record()]
+    prop_oneof![
+        a_record(),
+        b_record,
+        e_record(),
+        h_record(),
+        i_record,
+        l_record()
+    ]
 }
 
 fn records() -> impl Strategy<Value = Vec<Record>> {

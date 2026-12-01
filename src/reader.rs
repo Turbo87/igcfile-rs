@@ -3,7 +3,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 
 use crate::record::b::FIRST_EXTENSION_BYTE;
-use crate::{ARecord, BRecord, ExtensionRecord, HRecord, LRecord, Policy, Record};
+use crate::{ARecord, BRecord, ERecord, ExtensionRecord, HRecord, LRecord, Policy, Record};
 
 /// Reads the lines of a whole IGC file.
 ///
@@ -127,6 +127,7 @@ impl Reader {
                 let allow_mismatch = policy.allow_extension_length_mismatch;
                 BRecord::parse(&rest, declaration, allow_mismatch).map(Record::B)
             }
+            b'E' => ERecord::parse(&rest, policy.allow_nonstandard_codes).map(Record::E),
             b'H' => HRecord::parse(&rest, policy.h_record()).map(Record::H),
             b'I' => {
                 let policy = policy.extension_record();

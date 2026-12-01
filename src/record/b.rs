@@ -3,7 +3,7 @@ use std::{io, iter};
 
 use bytes::Bytes;
 
-use super::number;
+use super::{number, parse_time, write_time};
 use crate::{
     ExtensionRecord, Extensions, InvalidRecord, LineErrorKind, Time, Tlc, Violation, WriteError,
 };
@@ -102,9 +102,8 @@ impl BRecord {
         if self.pressure_altitude < MIN_ALTITUDE || self.gnss_altitude < MIN_ALTITUDE {
             return Err(InvalidRecord::Altitude.into());
         }
-        let time = self.time;
-        let (hour, minute, second) = (time.hour(), time.minute(), time.second());
-        write!(out, "B{hour:02}{minute:02}{second:02}")?;
+        out.write_all(b"B")?;
+        write_time(out, self.time)?;
         write_coordinate(out, latitude, 2, hemisphere(self.latitude, b"NS"))?;
         write_coordinate(out, longitude, 3, hemisphere(self.longitude, b"EW"))?;
         let validity = if self.valid { 'A' } else { 'V' };
@@ -170,8 +169,7 @@ fn with_digits(degrees: f64, digits: Option<&[u8]>) -> f64 {
 
 fn parse_fields(bytes: &[u8]) -> Option<BRecord> {
     let fields: &[u8; FIXED_FIELDS_LENGTH] = bytes.try_into().ok()?;
-    let [hour, minute, second] = [&fields[..2], &fields[2..4], &fields[4..6]].map(number);
-    let time = Time::new(hour?, minute?, second?).ok()?;
+    let time = parse_time(fields.first_chunk()?)?;
     let valid = match fields[23] {
         b'A' => true,
         b'V' => false,

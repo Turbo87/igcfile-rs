@@ -2,9 +2,9 @@ use std::assert_matches;
 use std::sync::Arc;
 
 use igcfile::{
-    ARecord, AltitudeDatum, BRecord, Date, ExtensionEntry, ExtensionRecord, Extensions, FlightDate,
-    HRecord, HSource, HValue, InvalidRecord, LRecord, Record, Text, Time, Tlc, WriteError, Writer,
-    split_latitude, split_longitude,
+    ARecord, AltitudeDatum, BRecord, Date, ERecord, ExtensionEntry, ExtensionRecord, Extensions,
+    FlightDate, HRecord, HSource, HValue, InvalidRecord, LRecord, Record, Text, Time, Tlc,
+    WriteError, Writer, split_latitude, split_longitude,
 };
 
 fn a_record(
@@ -50,6 +50,27 @@ fn writes_a_records_with_crlf() {
     assert_eq!(write(&record), b"ALXVFBTFLIGHT:1\r\n");
     let record = a_record("AB", Some(21), Some("C D"));
     assert_eq!(write(&record), b"ALXVABFLIGHT:21-C D\r\n");
+}
+
+fn e_record(time: Time) -> Record {
+    Record::E(ERecord {
+        time,
+        code: Tlc::new(*b"ATS"),
+        text: Text::from_static("102312"),
+    })
+}
+
+#[test]
+fn writes_e_records_with_crlf() {
+    let record = e_record(Time::new(10, 45, 33).unwrap());
+    assert_eq!(write(&record), b"E104533ATS102312\r\n");
+}
+
+#[test]
+fn rejects_e_records_with_a_fraction_of_a_second() {
+    let time = Time::new(10, 45, 33).unwrap().with_nanosecond(1).unwrap();
+    let fraction = InvalidRecord::FractionalSecond;
+    assert_matches!(rejection(&e_record(time)), WriteError::Invalid(error) if error == fraction);
 }
 
 #[test]

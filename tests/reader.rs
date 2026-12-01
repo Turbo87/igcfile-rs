@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use igcfile::{
-    ARecord, AltitudeDatum, BRecord, Date, ExtensionEntry, ExtensionRecord, Extensions, FlightDate,
-    HRecord, HSource, HValue, LRecord, Line, LineError, LineErrorKind, Policy, Reader, Record,
-    Text, Time, Tlc, Violation,
+    ARecord, AltitudeDatum, BRecord, Date, ERecord, ExtensionEntry, ExtensionRecord, Extensions,
+    FlightDate, HRecord, HSource, HValue, LRecord, Line, LineError, LineErrorKind, Policy, Reader,
+    Record, Text, Time, Tlc, Violation,
 };
 
 type Item = Result<Line, LineError>;
@@ -304,6 +304,48 @@ fn lines_can_be_kept_across_threads() {
     fn assert_owned<T: Send + Sync + 'static>() {}
     assert_owned::<Line>();
     assert_owned::<LineError>();
+}
+
+fn e_line(
+    number: usize,
+    (hour, minute, second): (u8, u8, u8),
+    code: &[u8],
+    text: &'static str,
+) -> Item {
+    let record = Record::E(ERecord {
+        time: Time::new(hour, minute, second).unwrap(),
+        code: Tlc::new_lenient(code).unwrap(),
+        text: Text::from_static(text),
+    });
+    Ok(Line { number, record })
+}
+
+#[test]
+fn reads_e_records() {
+    let input = b"E104533PEV\r\nE235959ATS102312 extra\r\n";
+    let expected = [
+        e_line(1, (10, 45, 33), b"PEV", ""),
+        e_line(2, (23, 59, 59), b"ATS", "102312 extra"),
+    ];
+    assert_eq!(read(input, Policy::strict()), expected);
+    assert_eq!(read(input, Policy::lenient()), expected);
+}
+
+#[test]
+fn nonstandard_e_record_codes_violate_strict() {
+    let input = b"E104533pev\r\n";
+    let nonstandard = violation(1, Some(b'E'), Violation::NonstandardCode);
+    assert_eq!(read(input, Policy::strict()), [nonstandard]);
+    let lines = read(input, Policy::lenient());
+    assert_eq!(lines, [e_line(1, (10, 45, 33), b"pev", "")]);
+}
+
+#[test]
+fn e_records_without_a_time_or_code_are_malformed() {
+    let input = b"E\r\nE104533PE\r\nE244533PEV\r\nE10 533PEV\r\nE104533P V\r\n";
+    let expected = [1, 2, 3, 4, 5].map(|number| malformed(number, b'E'));
+    assert_eq!(read(input, Policy::strict()), expected);
+    assert_eq!(read(input, Policy::lenient()), expected);
 }
 
 #[test]
