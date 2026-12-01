@@ -4,6 +4,7 @@ use std::sync::Arc;
 use igcfile::{
     ARecord, AltitudeDatum, BRecord, Date, ExtensionEntry, ExtensionRecord, Extensions, FlightDate,
     HRecord, HSource, HValue, InvalidRecord, LRecord, Record, Text, Time, Tlc, WriteError, Writer,
+    split_latitude, split_longitude,
 };
 
 fn a_record(
@@ -282,4 +283,22 @@ fn rejects_b_record_extensions_that_the_last_i_record_doesnt_declare() {
     let error = writer.write(&extended_b_record(Extensions::default()));
     assert_matches!(error, Err(WriteError::Invalid(error)) if error == undeclared);
     assert_eq!(writer.into_inner(), b"I013638FXA\r\n");
+}
+
+#[test]
+fn writes_lad_and_lod_digits_from_the_extensions() {
+    let entries = [(Tlc::LAD, 2), (Tlc::LOD, 3)];
+    let declaration = Arc::new(ExtensionRecord::contiguous(entries).unwrap());
+    let (latitude, lad) = split_latitude::<2>(52.105_724_166_666_67);
+    let (longitude, lod) = split_longitude::<3>(-0.103_311_666_666_666_67);
+    let extensions = Extensions::new(declaration.clone(), [&lad[..], &lod].concat()).unwrap();
+    let mut writer = Writer::new(Vec::new());
+    writer.write(&Record::I(declaration)).unwrap();
+    let record = BRecord {
+        extensions,
+        ..b_record(latitude, longitude)
+    };
+    writer.write(&Record::B(record)).unwrap();
+    let lines = b"I023637LAD3840LOD\r\nB1101355206343N00006198WA005870055845700\r\n";
+    assert_eq!(writer.into_inner(), lines);
 }

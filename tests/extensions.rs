@@ -54,3 +54,20 @@ fn default_has_an_empty_declaration_and_no_bytes() {
     assert_eq!(extensions.declaration().entries(), []);
     assert_eq!(extensions.as_bytes(), b"");
 }
+
+#[test]
+fn both_reject_lad_lod_and_tds_values_that_arent_all_digits() {
+    let entries = [(Tlc::LAD, 2), (Tlc::FXA, 3), (Tlc::LOD, 2), (Tlc::TDS, 1)];
+    let declaration = Arc::new(ExtensionRecord::contiguous(entries).unwrap());
+    let not_digits = Err(InvalidExtensions::NotDigits);
+    for bytes in [&b"4????120"[..], b"-1???120", b"45???-10", b"45???12?"] {
+        assert_eq!(Extensions::new(declaration.clone(), bytes), not_digits);
+        assert_eq!(
+            Extensions::new_lenient(declaration.clone(), bytes),
+            not_digits
+        );
+    }
+    assert!(Extensions::new(declaration.clone(), &b"45???120"[..]).is_ok());
+    // The positions of a value are unreliable when the length differs.
+    assert!(Extensions::new_lenient(declaration, &b"4????1200"[..]).is_ok());
+}

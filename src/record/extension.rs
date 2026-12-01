@@ -55,7 +55,8 @@ pub enum InvalidExtensionRecord {
 ///
 /// The bytes never hold a byte below 0x20. When their length differs from the
 /// declaration, the positions of the extensions are unreliable, so every
-/// lookup returns `None` and [`Extensions::iter()`] yields nothing.
+/// lookup returns `None` and [`Extensions::iter()`] yields nothing. Otherwise,
+/// every LAD, LOD and TDS value is all digits.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Extensions {
     declaration: Arc<ExtensionRecord>,
@@ -69,7 +70,13 @@ pub enum InvalidExtensions {
     ControlByte,
     #[error("the length of the extensions differs from the declaration")]
     LengthMismatch,
+    #[error("a LAD, LOD or TDS value isn't all digits")]
+    NotDigits,
 }
+
+/// The codes of the extensions whose values hold further decimal digits of a
+/// field of the fix.
+const DIGIT_CODES: [Tlc; 3] = [Tlc::LAD, Tlc::LOD, Tlc::TDS];
 
 /// The deviations from the specification that [`ExtensionRecord::parse()`]
 /// accepts.
@@ -190,7 +197,8 @@ impl ExtensionEntry {
 }
 
 impl Extensions {
-    /// Bytes as long as the declaration declares.
+    /// Bytes as long as the declaration declares, with LAD, LOD and TDS values
+    /// of digits.
     pub fn new(
         declaration: Arc<ExtensionRecord>,
         bytes: impl Into<Bytes>,
@@ -203,7 +211,8 @@ impl Extensions {
     }
 
     /// Bytes of any length, whose extensions are then unavailable unless the
-    /// length matches the declaration.
+    /// length matches the declaration. LAD, LOD and TDS values of other bytes
+    /// than digits are rejected only when it does.
     pub fn new_lenient(
         declaration: Arc<ExtensionRecord>,
         bytes: impl Into<Bytes>,
@@ -212,7 +221,14 @@ impl Extensions {
         if bytes.iter().any(|&byte| byte < 0x20) {
             return Err(InvalidExtensions::ControlByte);
         }
-        Ok(Extensions { declaration, bytes })
+        let extensions = Extensions { declaration, bytes };
+        let digits = extensions.iter().all(|(code, value)| {
+            !DIGIT_CODES.contains(&code) || value.iter().all(u8::is_ascii_digit)
+        });
+        if !digits {
+            return Err(InvalidExtensions::NotDigits);
+        }
+        Ok(extensions)
     }
 
     pub fn declaration(&self) -> &Arc<ExtensionRecord> {

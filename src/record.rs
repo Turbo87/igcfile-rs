@@ -8,7 +8,7 @@ pub mod h;
 pub mod l;
 
 pub use a::ARecord;
-pub use b::BRecord;
+pub use b::{BRecord, split_latitude, split_longitude};
 pub use extension::{
     ExtensionEntry, ExtensionRecord, Extensions, InvalidExtensionRecord, InvalidExtensions,
 };

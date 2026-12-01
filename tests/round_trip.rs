@@ -3,6 +3,7 @@ use std::sync::Arc;
 use igcfile::{
     ARecord, AltitudeDatum, BRecord, Date, ExtensionEntry, ExtensionRecord, Extensions, FlightDate,
     HRecord, HSource, HValue, LRecord, Policy, Reader, Record, Text, Time, Tlc, Writer,
+    split_latitude, split_longitude,
 };
 use proptest::prelude::*;
 
@@ -161,10 +162,12 @@ fn extended_fixes() -> impl Strategy<Value = Vec<Record>> {
             3 => proptest::string::string_regex(&format!("[ -}}]{{{length}}}")).unwrap(),
             1 => proptest::string::string_regex("[ -}]{0,20}").unwrap(),
         ];
-        let fixes = proptest::collection::vec((fix(), bytes), 1..3);
+        let digits = proptest::string::string_regex(&format!("[0-9]{{{length}}}")).unwrap();
+        let fixes = proptest::collection::vec((fix(), bytes, digits), 1..3);
         fixes.prop_map(move |fixes| {
             let mut records = vec![Record::I(declaration.clone())];
-            for (mut fix, bytes) in fixes {
+            for (mut fix, bytes, digits) in fixes {
+                let bytes = with_digits(&declaration, bytes.into_bytes(), digits.as_bytes());
                 let extensions = Extensions::new_lenient(declaration.clone(), bytes);
                 fix.extensions = extensions.unwrap();
                 records.push(Record::B(fix));
@@ -174,13 +177,27 @@ fn extended_fixes() -> impl Strategy<Value = Vec<Record>> {
     })
 }
 
+/// The bytes with those of LAD, LOD and TDS values replaced by `digits`.
+fn with_digits(declaration: &ExtensionRecord, mut bytes: Vec<u8>, digits: &[u8]) -> Vec<u8> {
+    for entry in declaration.entries() {
+        if [Tlc::LAD, Tlc::LOD, Tlc::TDS].contains(&entry.code) {
+            let start = usize::from(entry.offset).min(bytes.len());
+            let end = (usize::from(entry.offset) + usize::from(entry.width)).min(bytes.len());
+            bytes[start..end].copy_from_slice(&digits[start..end]);
+        }
+    }
+    bytes
+}
+
 /// A declaration whose entries leave gaps and reach beyond byte 99, which
 /// needs 3-digit byte positions. Wide entries and gaps test that the reader
 /// splits such positions correctly.
 fn declaration() -> impl Strategy<Value = Arc<ExtensionRecord>> {
     let gap = prop_oneof![4 => 0u8..3, 1 => 0u8..=100];
     let width = prop_oneof![4 => 1u8..=40, 1 => 1u8..=255];
-    let entry = (tlc(), gap, width);
+    let digit_codes = proptest::sample::select(vec![Tlc::LAD, Tlc::LOD, Tlc::TDS]);
+    let code = prop_oneof![4 => tlc(), 1 => digit_codes];
+    let entry = (code, gap, width);
     let entries = proptest::collection::vec(entry, 0..8);
     entries.prop_filter_map("offsets above 255", |entries| {
         let mut next_offset = 0;
@@ -208,15 +225,56 @@ fn records() -> impl Strategy<Value = Vec<Record>> {
     prop_oneof![record().prop_map(|record| vec![record]), extended_fixes()]
 }
 
+/// Any coordinate up to `max_degrees`, favouring values just below a whole
+/// degree, where rounding carries into the degrees.
+fn coordinate_near_whole_degrees(max_degrees: u32) -> impl Strategy<Value = f64> {
+    let max = f64::from(max_degrees);
+    let below_whole = (1..=max_degrees, 1e-12..1e-6f64, any::<bool>());
+    let below_whole = below_whole.prop_map(|(degrees, below, negative)| {
+        let degrees = f64::from(degrees) - below;
+        if negative { -degrees } else { degrees }
+    });
+    prop_oneof![-max..=max, below_whole]
+}
+
+fn write(records: &[Record]) -> Vec<u8> {
+    let mut writer = Writer::new(Vec::new());
+    for record in records {
+        writer.write(record).unwrap();
+    }
+    writer.into_inner()
+}
+
 proptest! {
     #[test]
     fn reading_what_the_writer_wrote_gives_back_the_records(records in records()) {
-        let mut writer = Writer::new(Vec::new());
-        for record in &records {
-            writer.write(record).unwrap();
-        }
-        let reader = Reader::new(writer.into_inner(), Policy::lenient());
+        let reader = Reader::new(write(&records), Policy::lenient());
         let read: Vec<_> = reader.map(|line| line.unwrap().record).collect();
         prop_assert_eq!(read, records);
+    }
+
+    #[test]
+    fn rewriting_split_coordinates_gives_back_the_same_bytes(
+        latitude in coordinate_near_whole_degrees(90),
+        longitude in coordinate_near_whole_degrees(180),
+    ) {
+        let entries = [(Tlc::LAD, 3), (Tlc::LOD, 8)];
+        let declaration = Arc::new(ExtensionRecord::contiguous(entries).unwrap());
+        let (latitude, lad) = split_latitude::<3>(latitude);
+        let (longitude, lod) = split_longitude::<8>(longitude);
+        let extensions = Extensions::new(declaration.clone(), [&lad[..], &lod].concat()).unwrap();
+        let fix = BRecord {
+            time: Time::new(11, 1, 35).unwrap(),
+            latitude,
+            longitude,
+            valid: true,
+            pressure_altitude: 587,
+            gnss_altitude: 558,
+            extensions,
+        };
+        let written = write(&[Record::I(declaration), Record::B(fix)]);
+        let reader = Reader::new(written.clone(), Policy::strict());
+        let read: Vec<_> = reader.map(|line| line.unwrap().record).collect();
+        prop_assert_eq!(write(&read), written);
     }
 }

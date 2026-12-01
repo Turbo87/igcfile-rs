@@ -14,6 +14,7 @@ pub use reader::{Line, LineError, LineErrorKind, Reader, Violation};
 pub use record::{
     ARecord, AltitudeDatum, BRecord, ExtensionEntry, ExtensionRecord, Extensions, FlightDate,
     HRecord, HSource, HValue, InvalidExtensionRecord, InvalidExtensions, LRecord, Record,
+    split_latitude, split_longitude,
 };
 pub use text::{InvalidText, Text};
 pub use tlc::{InvalidTlc, Tlc};

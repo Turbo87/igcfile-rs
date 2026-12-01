@@ -1,15 +1,18 @@
-use std::io;
 use std::sync::Arc;
+use std::{io, iter};
 
 use bytes::Bytes;
 
 use super::number;
 use crate::{
-    ExtensionRecord, Extensions, InvalidRecord, LineErrorKind, Time, Violation, WriteError,
+    ExtensionRecord, Extensions, InvalidRecord, LineErrorKind, Time, Tlc, Violation, WriteError,
 };
 
 /// The number of thousandths of a minute in a degree.
 const THOUSANDTHS_PER_DEGREE: u32 = 60_000;
+
+/// The number of digits of a fraction of a second that nanoseconds hold.
+const NANOSECOND_DIGITS: usize = 9;
 
 /// The number of bytes of the fixed fields after the record letter.
 const FIXED_FIELDS_LENGTH: usize = 34;
@@ -23,11 +26,14 @@ const MIN_ALTITUDE: i16 = -9999;
 /// The B record, which holds a fix.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BRecord {
-    /// The UTC time of the fix, without the fraction of a second.
+    /// The UTC time of the fix, without the fraction of a second of a TDS
+    /// extension.
     pub time: Time,
-    /// The latitude in degrees, positive to the north.
+    /// The latitude in degrees, positive to the north, without the digits of a
+    /// LAD extension.
     pub latitude: f64,
-    /// The longitude in degrees, positive to the east.
+    /// The longitude in degrees, positive to the east, without the digits of a
+    /// LOD extension.
     pub longitude: f64,
     /// Whether the fix is a 3D fix, written as `A`, rather than a 2D fix or no
     /// GNSS data, written as `V`.
@@ -41,6 +47,31 @@ pub struct BRecord {
 }
 
 impl BRecord {
+    /// The latitude with the digits of the LAD extension after the thousandths
+    /// of a minute.
+    pub fn lat(&self) -> f64 {
+        with_digits(self.latitude, self.extensions.get_bytes(Tlc::LAD))
+    }
+
+    /// The longitude with the digits of the LOD extension after the
+    /// thousandths of a minute.
+    pub fn lon(&self) -> f64 {
+        with_digits(self.longitude, self.extensions.get_bytes(Tlc::LOD))
+    }
+
+    /// The time with the digits of the TDS extension as the fraction of the
+    /// second. Digits beyond the ninth are below a nanosecond and don't count.
+    pub fn time(&self) -> Time {
+        let Some(digits) = self.extensions.get_bytes(Tlc::TDS) else {
+            return self.time;
+        };
+        let digits = digits.iter().chain(iter::repeat(&b'0'));
+        let digits = digits.take(NANOSECOND_DIGITS);
+        let nanosecond = digits.fold(0, |value, &digit| value * 10 + u32::from(digit - b'0'));
+        let time = self.time.with_nanosecond(nanosecond);
+        time.expect("nine digits are below a full second")
+    }
+
     /// The B record read from the bytes after the record letter, with the
     /// extensions that `declaration` declares.
     pub(crate) fn parse(
@@ -81,6 +112,60 @@ impl BRecord {
         write!(out, "{validity}{pressure:05}{gnss:05}")?;
         Ok(out.write_all(self.extensions.as_bytes())?)
     }
+}
+
+/// The latitude without the digits after the thousandths of a minute and those
+/// `N` digits, for building a fix with a LAD extension.
+///
+/// It rounds once over all digits, so a carry reaches the degrees. A value too
+/// large to split, NaN included, comes back unchanged with zero digits.
+pub fn split_latitude<const N: usize>(degrees: f64) -> (f64, [u8; N]) {
+    split_coordinate(degrees)
+}
+
+/// The longitude without the digits after the thousandths of a minute and those
+/// `N` digits, for building a fix with a LOD extension.
+///
+/// It rounds once over all digits, so a carry reaches the degrees. A value too
+/// large to split, NaN included, comes back unchanged with zero digits.
+pub fn split_longitude<const N: usize>(degrees: f64) -> (f64, [u8; N]) {
+    split_coordinate(degrees)
+}
+
+fn split_coordinate<const N: usize>(degrees: f64) -> (f64, [u8; N]) {
+    const { assert!(N <= 8, "an `f64` carries no meaningful digits beyond 8") };
+    let scale = 10u64.pow(N as u32);
+    let units_per_degree = f64::from(THOUSANDTHS_PER_DEGREE) * scale as f64;
+    let units = (degrees.abs() * units_per_degree).round();
+    // Integers up to 2^53 are exact. The comparison is false for NaN.
+    let exact = units <= 2f64.powi(53);
+    if !exact {
+        return (degrees, [b'0'; N]);
+    }
+    let units = units as u64;
+    let mut rest = units % scale;
+    let mut digits = [b'0'; N];
+    for digit in digits.iter_mut().rev() {
+        *digit = b'0' + (rest % 10) as u8;
+        rest /= 10;
+    }
+    let thousandths = (units / scale) as f64;
+    let degrees_without_digits = thousandths / f64::from(THOUSANDTHS_PER_DEGREE);
+    (degrees_without_digits.copysign(degrees), digits)
+}
+
+/// The degrees with `digits` after their thousandths of a minute, away from
+/// zero.
+fn with_digits(degrees: f64, digits: Option<&[u8]>) -> f64 {
+    let Some(digits) = digits else {
+        return degrees;
+    };
+    let fraction = digits.iter().rev();
+    let fraction = fraction.fold(0.0, |fraction, &digit| {
+        (fraction + f64::from(digit - b'0')) / 10.0
+    });
+    let offset = fraction / f64::from(THOUSANDTHS_PER_DEGREE);
+    (degrees.abs() + offset).copysign(degrees)
 }
 
 fn parse_fields(bytes: &[u8]) -> Option<BRecord> {
