@@ -2,12 +2,13 @@ use std::io;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use crate::Time;
+use crate::{InvalidRecord, Time};
 
 pub mod a;
 pub mod b;
 pub mod e;
 pub mod extension;
+pub mod f;
 pub mod h;
 pub mod l;
 
@@ -17,6 +18,7 @@ pub use e::ERecord;
 pub use extension::{
     ExtensionEntry, ExtensionRecord, Extensions, InvalidExtensionRecord, InvalidExtensions,
 };
+pub use f::FRecord;
 pub use h::{AltitudeDatum, FlightDate, HRecord, HSource, HValue};
 pub use l::LRecord;
 
@@ -26,6 +28,7 @@ pub enum Record {
     A(ARecord),
     B(BRecord),
     E(ERecord),
+    F(FRecord),
     H(HRecord),
     /// The declaration of the extensions of the B records that follow.
     I(Arc<ExtensionRecord>),
@@ -44,6 +47,15 @@ pub fn number<T: FromStr>(digits: &[u8]) -> Option<T> {
 fn parse_time(field: &[u8; 6]) -> Option<Time> {
     let [hour, minute, second] = [&field[..2], &field[2..4], &field[4..6]].map(number);
     Time::new(hour?, minute?, second?).ok()
+}
+
+/// Fails for a time with a fraction of a second, which an `HHMMSS` field can't
+/// hold.
+fn check_time(time: Time) -> Result<(), InvalidRecord> {
+    if time.nanosecond() != 0 {
+        return Err(InvalidRecord::FractionalSecond);
+    }
+    Ok(())
 }
 
 /// Writes the `HHMMSS` field of the time, without its fraction of a second.

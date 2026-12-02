@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
+use bytes::Bytes;
 use igcfile::{
     ARecord, AltitudeDatum, BRecord, Date, ERecord, ExtensionEntry, ExtensionRecord, Extensions,
-    FlightDate, HRecord, HSource, HValue, LRecord, Policy, Reader, Record, Text, Time, Tlc, Writer,
-    split_latitude, split_longitude,
+    FRecord, FlightDate, HRecord, HSource, HValue, LRecord, Policy, Reader, Record, Text, Time,
+    Tlc, Writer, split_latitude, split_longitude,
 };
 use proptest::prelude::*;
 
@@ -126,6 +127,14 @@ fn e_record() -> impl Strategy<Value = Record> {
     fields.prop_map(|(time, code, text)| Record::E(ERecord { time, code, text }))
 }
 
+fn f_record() -> impl Strategy<Value = Record> {
+    let satellites = proptest::collection::vec(0x20u8..=0xff, 0..24);
+    (time(), satellites).prop_map(|(time, satellites)| {
+        let satellites = Bytes::from(satellites);
+        Record::F(FRecord { time, satellites })
+    })
+}
+
 fn l_record() -> impl Strategy<Value = Record> {
     let source = "[!-~]{3}".prop_map(|code| Tlc::new_lenient(code.as_bytes()).unwrap());
     let fields = (source, text("[ -}]{0,40}"));
@@ -231,6 +240,7 @@ fn record() -> impl Strategy<Value = Record> {
         a_record(),
         b_record,
         e_record(),
+        f_record(),
         h_record(),
         i_record,
         l_record()
@@ -250,7 +260,7 @@ fn dte() -> Record {
 
 fn records() -> impl Strategy<Value = Vec<Record>> {
     let record = record().prop_map(|record| match record {
-        Record::B(_) | Record::E(_) => vec![dte(), record],
+        Record::B(_) | Record::E(_) | Record::F(_) => vec![dte(), record],
         record => vec![record],
     });
     let fixes = extended_fixes().prop_map(|fixes| [vec![dte()], fixes].concat());

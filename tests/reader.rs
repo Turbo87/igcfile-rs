@@ -3,8 +3,8 @@ use std::sync::Arc;
 use bytes::Bytes;
 use igcfile::{
     ARecord, AltitudeDatum, BRecord, Date, ERecord, ExtensionEntry, ExtensionRecord, Extensions,
-    FlightDate, HRecord, HSource, HValue, LRecord, Line, LineError, LineErrorKind, Policy, Reader,
-    Record, Text, Time, Timestamp, Tlc, Violation,
+    FRecord, FlightDate, HRecord, HSource, HValue, LRecord, Line, LineError, LineErrorKind, Policy,
+    Reader, Record, Text, Time, Timestamp, Tlc, Violation,
 };
 
 type Item = Result<Line, LineError>;
@@ -383,6 +383,33 @@ fn nonstandard_e_record_codes_violate_strict() {
 fn e_records_without_a_time_or_code_are_malformed() {
     let input = b"E\r\nE104533PE\r\nE244533PEV\r\nE10 533PEV\r\nE104533P V\r\n";
     let expected = [1, 2, 3, 4, 5].map(|number| malformed(number, b'E'));
+    assert_eq!(read(input, Policy::strict()), expected);
+    assert_eq!(read(input, Policy::lenient()), expected);
+}
+
+fn f_line(number: usize, (hour, minute, second): (u8, u8, u8), satellites: &'static [u8]) -> Item {
+    let time = Time::new(hour, minute, second).unwrap();
+    let satellites = Bytes::from_static(satellites);
+    timed_line(number, Record::F(FRecord { time, satellites }), time)
+}
+
+#[test]
+fn reads_f_records() {
+    let input = dated("F1045330102030405\r\nF104534\r\nF10453512 4\r\n");
+    let expected = [
+        dte_line(1),
+        f_line(2, (10, 45, 33), b"0102030405"),
+        f_line(3, (10, 45, 34), b""),
+        f_line(4, (10, 45, 35), b"12 4"),
+    ];
+    assert_eq!(read(input.as_bytes(), Policy::strict()), expected);
+    assert_eq!(read(input.as_bytes(), Policy::lenient()), expected);
+}
+
+#[test]
+fn f_records_without_a_time_are_malformed() {
+    let input = b"F\r\nF10453\r\nF2445330102\r\nF10 5330102\r\n";
+    let expected = [1, 2, 3, 4].map(|number| malformed(number, b'F'));
     assert_eq!(read(input, Policy::strict()), expected);
     assert_eq!(read(input, Policy::lenient()), expected);
 }

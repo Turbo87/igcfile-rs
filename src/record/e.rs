@@ -2,8 +2,8 @@ use std::io;
 
 use bytes::Bytes;
 
-use super::{parse_time, write_time};
-use crate::{InvalidRecord, LineErrorKind, Text, Time, Tlc, Violation, WriteError};
+use super::{check_time, parse_time, write_time};
+use crate::{LineErrorKind, Text, Time, Tlc, Violation, WriteError};
 
 /// The E record, which holds an event such as a pilot event or a change of
 /// the recorder state.
@@ -31,9 +31,7 @@ impl ERecord {
     }
 
     pub(crate) fn write(&self, out: &mut impl io::Write) -> Result<(), WriteError> {
-        if self.time.nanosecond() != 0 {
-            return Err(InvalidRecord::FractionalSecond.into());
-        }
+        check_time(self.time)?;
         out.write_all(b"E")?;
         write_time(out, self.time)?;
         out.write_all(self.code.as_bytes())?;

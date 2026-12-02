@@ -18,7 +18,7 @@ pub use date_time::{Date, InvalidDate, InvalidTime, Time, Timestamp};
 pub use policy::Policy;
 pub use reader::{Line, LineError, LineErrorKind, Reader, Violation};
 pub use record::{
-    ARecord, AltitudeDatum, BRecord, ERecord, ExtensionEntry, ExtensionRecord, Extensions,
+    ARecord, AltitudeDatum, BRecord, ERecord, ExtensionEntry, ExtensionRecord, Extensions, FRecord,
     FlightDate, HRecord, HSource, HValue, InvalidExtensionRecord, InvalidExtensions, LRecord,
     Record, split_latitude, split_longitude,
 };

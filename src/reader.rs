@@ -5,7 +5,8 @@ use bytes::Bytes;
 use crate::dating::Dating;
 use crate::record::b::FIRST_EXTENSION_BYTE;
 use crate::{
-    ARecord, BRecord, ERecord, ExtensionRecord, HRecord, HValue, LRecord, Policy, Record, Timestamp,
+    ARecord, BRecord, ERecord, ExtensionRecord, FRecord, HRecord, HValue, LRecord, Policy, Record,
+    Timestamp,
 };
 
 /// Reads the lines of a whole IGC file.
@@ -31,7 +32,7 @@ pub struct Line {
     /// The number of the line in the file, from 1.
     pub number: usize,
     pub record: Record,
-    /// The date and time of a B or E record. The time of a B record includes
+    /// The date and time of a B, E or F record. The time of a B record includes
     /// its TDS fraction.
     pub timestamp: Option<Timestamp>,
 }
@@ -148,6 +149,7 @@ impl Reader {
                 BRecord::parse(&rest, declaration, allow_mismatch).map(Record::B)
             }
             b'E' => ERecord::parse(&rest, policy.allow_nonstandard_codes).map(Record::E),
+            b'F' => FRecord::parse(&rest).map(Record::F),
             b'H' => HRecord::parse(&rest, policy.h_record()).map(Record::H),
             b'I' => {
                 let policy = policy.extension_record();
@@ -173,7 +175,9 @@ impl Reader {
                 self.after_first_fix = true;
                 return Ok(Some(timestamp));
             }
-            Record::E(record) => return self.dating.date(record.time, policy).map(Some),
+            Record::E(ERecord { time, .. }) | Record::F(FRecord { time, .. }) => {
+                return self.dating.date(*time, policy).map(Some);
+            }
             Record::H(HRecord {
                 value: HValue::FlightDate(flight_date),
                 ..

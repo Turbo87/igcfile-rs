@@ -43,8 +43,8 @@ pub enum InvalidRecord {
     /// reader rejects.
     #[error("the time zone offset isn't a multiple of 15 minutes")]
     TimeZoneOffset,
-    /// A time with a fraction of a second, which the time field of a B or E
-    /// record can't hold.
+    /// A time with a fraction of a second, which the time field of a B, E or
+    /// F record can't hold.
     #[error("the time of the record has a fraction of a second")]
     FractionalSecond,
     /// A latitude that isn't finite or is beyond 90 degrees.
@@ -56,6 +56,10 @@ pub enum InvalidRecord {
     /// An altitude below -9999, which 5 bytes can't hold.
     #[error("the altitude is below -9999")]
     Altitude,
+    /// Raw bytes below 0x20, such as a CR or LF in the satellites of an F
+    /// record, which would break the line.
+    #[error("the raw bytes of the record hold a byte below 0x20")]
+    ControlBytes,
     /// Extensions whose declaration differs from that of the last I record
     /// written, or from the empty one before the first I record.
     #[error("the extensions don't follow the declaration of the last I record")]
@@ -82,6 +86,7 @@ impl<W: io::Write> Writer<W> {
                 record.write(&mut self.inner)?;
             }
             Record::E(record) => record.write(&mut self.inner)?,
+            Record::F(record) => record.write(&mut self.inner)?,
             Record::H(record) => record.write(&mut self.inner)?,
             Record::I(record) => {
                 self.inner.write_all(b"I")?;

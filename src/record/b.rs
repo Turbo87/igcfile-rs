@@ -3,7 +3,7 @@ use std::{io, iter};
 
 use bytes::Bytes;
 
-use super::{number, parse_time, write_time};
+use super::{check_time, number, parse_time, write_time};
 use crate::{
     ExtensionRecord, Extensions, InvalidRecord, LineErrorKind, Time, Tlc, Violation, WriteError,
 };
@@ -92,9 +92,7 @@ impl BRecord {
     }
 
     pub(crate) fn write(&self, out: &mut impl io::Write) -> Result<(), WriteError> {
-        if self.time.nanosecond() != 0 {
-            return Err(InvalidRecord::FractionalSecond.into());
-        }
+        check_time(self.time)?;
         let latitude = thousandths_of_minute(self.latitude, 90);
         let latitude = latitude.ok_or(InvalidRecord::Latitude)?;
         let longitude = thousandths_of_minute(self.longitude, 180);

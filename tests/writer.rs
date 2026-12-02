@@ -1,9 +1,10 @@
 use std::assert_matches;
 use std::sync::Arc;
 
+use bytes::Bytes;
 use igcfile::{
     ARecord, AltitudeDatum, BRecord, Date, ERecord, ExtensionEntry, ExtensionRecord, Extensions,
-    FlightDate, HRecord, HSource, HValue, InvalidRecord, LRecord, Record, Text, Time, Tlc,
+    FRecord, FlightDate, HRecord, HSource, HValue, InvalidRecord, LRecord, Record, Text, Time, Tlc,
     WriteError, Writer, split_latitude, split_longitude,
 };
 
@@ -71,6 +72,35 @@ fn rejects_e_records_with_a_fraction_of_a_second() {
     let time = Time::new(10, 45, 33).unwrap().with_nanosecond(1).unwrap();
     let fraction = InvalidRecord::FractionalSecond;
     assert_matches!(rejection(&e_record(time)), WriteError::Invalid(error) if error == fraction);
+}
+
+fn f_record(time: Time, satellites: &'static [u8]) -> Record {
+    let satellites = Bytes::from_static(satellites);
+    Record::F(FRecord { time, satellites })
+}
+
+#[test]
+fn writes_f_records_with_crlf() {
+    let record = f_record(Time::new(10, 45, 33).unwrap(), b"0102");
+    assert_eq!(write(&record), b"F1045330102\r\n");
+}
+
+#[test]
+fn rejects_f_records_with_a_fraction_of_a_second() {
+    let time = Time::new(10, 45, 33).unwrap().with_nanosecond(1).unwrap();
+    let fraction = InvalidRecord::FractionalSecond;
+    let record = f_record(time, b"0102");
+    assert_matches!(rejection(&record), WriteError::Invalid(error) if error == fraction);
+}
+
+#[test]
+fn rejects_f_records_with_control_bytes() {
+    let time = Time::new(10, 45, 33).unwrap();
+    for satellites in [&b"01\r\n"[..], b"0\x002", b"\t"] {
+        let control = InvalidRecord::ControlBytes;
+        let record = f_record(time, satellites);
+        assert_matches!(rejection(&record), WriteError::Invalid(error) if error == control);
+    }
 }
 
 #[test]
