@@ -1,5 +1,10 @@
 use std::fmt;
 
+#[cfg(feature = "jiff")]
+mod jiff;
+#[cfg(feature = "time")]
+mod time;
+
 /// A calendar date in the proleptic Gregorian calendar, with a year from 0 to
 /// 9999.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -146,6 +151,13 @@ pub struct Timestamp {
     /// The nanoseconds since midnight UTC at the start of `date`.
     pub nanoseconds: i64,
 }
+
+/// The error for a [`Timestamp`] outside the range of the type it converts
+/// to.
+#[cfg(any(feature = "jiff", feature = "time"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the timestamp is out of range")]
+pub struct TimestampOutOfRange;
 
 impl fmt::Debug for Timestamp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
