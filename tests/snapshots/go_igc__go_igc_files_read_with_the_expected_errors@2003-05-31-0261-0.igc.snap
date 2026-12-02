@@ -1,0 +1,7 @@
+---
+source: tests/go_igc.rs
+expression: report(&bytes)
+input_file: tests/go-igc/2003-05-31-0261-0.igc
+---
+strict:
+lenient:

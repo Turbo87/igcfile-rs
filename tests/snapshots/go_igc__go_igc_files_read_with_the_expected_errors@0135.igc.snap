@@ -1,0 +1,21 @@
+---
+source: tests/go_igc.rs
+expression: report(&bytes)
+input_file: tests/go-igc/0135.igc
+---
+strict:
+  A Policy(NonstandardARecordSerial): 1 from line 1
+  H Policy(UnparsableKnownHeader): 1 from line 6
+  H Policy(BytesOutsideCharset): 1 from line 7
+  B Malformed: 10 from line 9404
+lenient:
+  line 9404 B Malformed
+  line 9493 B Malformed
+  line 9499 B Malformed
+  line 9521 B Malformed
+  line 9522 B Malformed
+  line 9523 B Malformed
+  line 9524 B Malformed
+  line 9542 B Malformed
+  line 9543 B Malformed
+  line 9544 B Malformed

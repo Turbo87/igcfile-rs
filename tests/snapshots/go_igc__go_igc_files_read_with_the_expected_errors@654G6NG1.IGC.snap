@@ -1,0 +1,15 @@
+---
+source: tests/go_igc.rs
+expression: report(&bytes)
+input_file: tests/go-igc/654G6NG1.IGC
+---
+strict:
+  A Policy(NonCrlfLineEnding): 1 from line 1
+  H Policy(NonCrlfLineEnding): 14 from line 2
+  I Policy(NonCrlfLineEnding): 1 from line 16
+  C Policy(NonCrlfLineEnding): 7 from line 17
+  B Policy(NonCrlfLineEnding): 9762 from line 24
+  L Policy(NonCrlfLineEnding): 3616 from line 27
+  F Policy(NonCrlfLineEnding): 130 from line 142
+  G Policy(NonCrlfLineEnding): 2 from line 13532
+lenient:

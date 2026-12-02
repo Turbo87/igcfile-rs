@@ -1,0 +1,8 @@
+---
+source: tests/go_igc.rs
+expression: report(&bytes)
+input_file: tests/go-igc/0211.igc
+---
+strict:
+  E Policy(NonstandardCode): 1 from line 116
+lenient:

@@ -1,0 +1,9 @@
+---
+source: tests/go_igc.rs
+expression: report(&bytes)
+input_file: tests/go-igc/0148.igc
+---
+strict:
+  A Policy(NonstandardARecordSerial): 1 from line 1
+  H Policy(UnparsableKnownHeader): 1 from line 7
+lenient:

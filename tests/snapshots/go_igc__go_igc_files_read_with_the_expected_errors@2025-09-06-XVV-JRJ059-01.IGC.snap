@@ -1,0 +1,9 @@
+---
+source: tests/go_igc.rs
+expression: report(&bytes)
+input_file: tests/go-igc/2025-09-06-XVV-JRJ059-01.IGC
+---
+strict:
+  A Policy(NonstandardARecordSerial): 1 from line 1
+  G Policy(NonCrlfLineEnding): 1 from line 10260
+lenient:
