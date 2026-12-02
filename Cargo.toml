@@ -11,5 +11,7 @@ thiserror = "2.0.21"
 time = { version = "0.3.55", optional = true, default-features = false }
 
 [dev-dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+flate2 = "1.1.11"
 insta = { version = "1.49.0", features = ["glob"] }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
