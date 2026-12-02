@@ -136,7 +136,7 @@ fn c_record() -> impl Strategy<Value = Record> {
         time(),
         flight_date,
         0u16..10_000,
-        0u8..100,
+        -9i8..100,
     );
     let declaration = (declaration, text("[ -}]{0,40}")).prop_map(|(fields, text)| {
         let (date, time, flight_date, task_number, turnpoints) = fields;

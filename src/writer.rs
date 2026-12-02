@@ -49,8 +49,8 @@ pub enum InvalidRecord {
     /// A task number above 9999, which 4 digits can't hold.
     #[error("the task number is above 9999")]
     TaskNumber,
-    /// A number of turnpoints above 99, which 2 digits can't hold.
-    #[error("the number of turnpoints is above 99")]
+    /// A number of turnpoints outside -9 to 99, which 2 bytes can't hold.
+    #[error("the number of turnpoints isn't between -9 and 99")]
     Turnpoints,
     /// A DGPS station ID above 9999, which 4 digits can't hold.
     #[error("the DGPS station ID is above 9999")]

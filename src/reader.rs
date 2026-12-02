@@ -81,6 +81,8 @@ pub enum Violation {
     NonstandardCode,
     #[error("the H record source isn't `F` or `O`")]
     NonstandardHRecordSource,
+    #[error("the number of turnpoints of the C record is negative")]
+    NegativeTurnpoints,
     #[error("the DTE, TZN or FXA value doesn't parse")]
     UnparsableKnownHeader,
     #[error("the extensions aren't back to back from the first byte after the fixed fields")]
@@ -152,7 +154,7 @@ impl Reader {
                 let allow_mismatch = policy.allow_extension_length_mismatch;
                 BRecord::parse(&rest, declaration, allow_mismatch).map(Record::B)
             }
-            b'C' => CRecord::parse(&rest).map(Record::C),
+            b'C' => CRecord::parse(&rest, policy.allow_negative_turnpoints).map(Record::C),
             b'D' => DRecord::parse(&rest).map(Record::D),
             b'E' => ERecord::parse(&rest, policy.allow_nonstandard_codes).map(Record::E),
             b'F' => FRecord::parse(&rest).map(Record::F),

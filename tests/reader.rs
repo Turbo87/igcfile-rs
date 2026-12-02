@@ -459,11 +459,32 @@ fn reads_c_records() {
 }
 
 #[test]
+fn negative_turnpoint_counts_violate_strict() {
+    let input = b"C1605051540091605050001-2\r\n";
+    let negative = violation(1, Some(b'C'), Violation::NegativeTurnpoints);
+    assert_eq!(read(input, Policy::strict()), [negative]);
+    let CRecord::Declaration(declaration) = declaration_record(None, "") else {
+        unreachable!()
+    };
+    let declaration = TaskDeclaration {
+        date: Date::new(2005, 5, 16).unwrap(),
+        time: Time::new(15, 40, 9).unwrap(),
+        flight_date: Date::new(2005, 5, 16).ok(),
+        task_number: 1,
+        turnpoints: -2,
+        ..declaration
+    };
+    let expected = c_line(1, CRecord::Declaration(declaration));
+    assert_eq!(read(input, Policy::lenient()), [expected]);
+}
+
+#[test]
 fn malformed_c_records_are_malformed_in_both_presets() {
     let lines = [
         "C",
         "C10012601410910012600070",
-        "C1001260141091001260007-2",
+        "C1001260141091001260007-0",
+        "C1001260141091001260007--",
         "C320126014109100126000701",
         "C100126244109100126000701",
         "C100126014109320126000701",

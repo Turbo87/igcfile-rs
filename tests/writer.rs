@@ -122,6 +122,12 @@ fn writes_c_records_with_crlf() {
         write(&Record::C(declaration)),
         b"C100126014109000000000701Task 1\r\n"
     );
+    let negative = CRecord::Declaration(TaskDeclaration {
+        turnpoints: -2,
+        ..declaration_record()
+    });
+    let line = b"C1001260141090000000007-2Task 1\r\n";
+    assert_eq!(write(&Record::C(negative)), line);
     let flight_date = Date::new(2026, 1, 11).ok();
     let declaration = CRecord::Declaration(TaskDeclaration {
         flight_date,
@@ -171,6 +177,13 @@ fn rejects_c_records_that_the_line_cant_hold() {
         (
             TaskDeclaration {
                 turnpoints: 100,
+                ..declaration_record()
+            },
+            InvalidRecord::Turnpoints,
+        ),
+        (
+            TaskDeclaration {
+                turnpoints: -10,
                 ..declaration_record()
             },
             InvalidRecord::Turnpoints,

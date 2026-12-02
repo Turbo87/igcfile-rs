@@ -19,6 +19,7 @@ pub struct Policy {
     pub(crate) allow_nonstandard_a_record_extra_data: bool,
     pub(crate) allow_nonstandard_codes: bool,
     pub(crate) allow_nonstandard_h_record_source: bool,
+    pub(crate) allow_negative_turnpoints: bool,
     pub(crate) allow_unparsable_known_headers: bool,
     pub(crate) allow_extension_gaps: bool,
     pub(crate) allow_duplicate_extension_codes: bool,
@@ -44,6 +45,7 @@ impl Policy {
             allow_nonstandard_a_record_extra_data: false,
             allow_nonstandard_codes: false,
             allow_nonstandard_h_record_source: false,
+            allow_negative_turnpoints: false,
             allow_unparsable_known_headers: false,
             allow_extension_gaps: false,
             allow_duplicate_extension_codes: false,
@@ -68,6 +70,7 @@ impl Policy {
             allow_nonstandard_a_record_extra_data: true,
             allow_nonstandard_codes: true,
             allow_nonstandard_h_record_source: true,
+            allow_negative_turnpoints: true,
             allow_unparsable_known_headers: true,
             allow_extension_gaps: true,
             allow_duplicate_extension_codes: true,
@@ -135,6 +138,14 @@ impl Policy {
     /// `HPCM2Crew2:`.
     pub const fn allow_nonstandard_h_record_source(mut self, allow: bool) -> Policy {
         self.allow_nonstandard_h_record_source = allow;
+        self
+    }
+
+    /// A C record declaration with a negative number of turnpoints, such as
+    /// the `-2` that Filser, LXNAV and XCSoar recorders write for a task of
+    /// only the takeoff and landing.
+    pub const fn allow_negative_turnpoints(mut self, allow: bool) -> Policy {
+        self.allow_negative_turnpoints = allow;
         self
     }
 

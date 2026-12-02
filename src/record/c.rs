@@ -6,7 +6,7 @@ use super::b::{POSITION_LENGTH, Position, parse_position};
 use super::{
     check_time, has_two_digit_year, number, parse_date, parse_time, write_date, write_time,
 };
-use crate::{Date, InvalidRecord, LineErrorKind, Text, Time, WriteError};
+use crate::{Date, InvalidRecord, LineErrorKind, Text, Time, Violation, WriteError};
 
 /// The length of the fixed fields of a declaration, from its date to its
 /// number of turnpoints.
@@ -32,9 +32,10 @@ pub struct TaskDeclaration {
     pub flight_date: Option<Date>,
     /// The number of the task on the day, from 0 to 9999.
     pub task_number: u16,
-    /// The number of turnpoints, from 0 to 99, without the takeoff, start,
-    /// finish and landing.
-    pub turnpoints: u8,
+    /// The number of turnpoints, from -9 to 99, without the takeoff, start,
+    /// finish and landing. Some recorders write the number of points minus 4,
+    /// such as `-2` for a declaration of only the takeoff and landing.
+    pub turnpoints: i8,
     pub text: Text,
 }
 
@@ -49,12 +50,19 @@ pub struct TaskPoint {
 impl CRecord {
     /// The C record read from the bytes after the record letter. A latitude
     /// hemisphere letter at its position marks a task point.
-    pub(crate) fn parse(bytes: &Bytes) -> Result<Self, LineErrorKind> {
-        let record = match bytes.get(7) {
-            Some(b'N' | b'S') => TaskPoint::parse(bytes).map(CRecord::Point),
-            _ => TaskDeclaration::parse(bytes).map(CRecord::Declaration),
-        };
-        record.ok_or(LineErrorKind::Malformed)
+    pub(crate) fn parse(
+        bytes: &Bytes,
+        allow_negative_turnpoints: bool,
+    ) -> Result<Self, LineErrorKind> {
+        if let Some(b'N' | b'S') = bytes.get(7) {
+            let point = TaskPoint::parse(bytes).ok_or(LineErrorKind::Malformed)?;
+            return Ok(CRecord::Point(point));
+        }
+        let declaration = TaskDeclaration::parse(bytes).ok_or(LineErrorKind::Malformed)?;
+        if declaration.turnpoints < 0 && !allow_negative_turnpoints {
+            return Err(LineErrorKind::Policy(Violation::NegativeTurnpoints));
+        }
+        Ok(CRecord::Declaration(declaration))
     }
 
     pub(crate) fn write(&self, out: &mut impl io::Write) -> Result<(), WriteError> {
@@ -77,7 +85,7 @@ impl TaskDeclaration {
             time: parse_time(fields[6..12].try_into().ok()?)?,
             flight_date,
             task_number: number(&fields[18..22])?,
-            turnpoints: number(&fields[22..])?,
+            turnpoints: turnpoints(&fields[22..])?,
             text: Text::from_bytes(bytes.slice(DECLARATION_LENGTH..)).ok()?,
         })
     }
@@ -96,7 +104,7 @@ impl TaskDeclaration {
         if self.task_number > 9999 {
             return Err(InvalidRecord::TaskNumber.into());
         }
-        if self.turnpoints > 99 {
+        if !(-9..=99).contains(&self.turnpoints) {
             return Err(InvalidRecord::Turnpoints.into());
         }
         out.write_all(b"C")?;
@@ -127,5 +135,15 @@ impl TaskPoint {
         out.write_all(b"C")?;
         position.write(out)?;
         Ok(out.write_all(self.name.as_bytes())?)
+    }
+}
+
+/// The number of turnpoints of 2 digits, or of a `-` and a digit from 1 to 9.
+fn turnpoints(field: &[u8]) -> Option<i8> {
+    match field {
+        [b'-', digit] => number::<i8>(&[*digit])
+            .filter(|&count| count > 0)
+            .map(|count| -count),
+        digits => number(digits),
     }
 }
