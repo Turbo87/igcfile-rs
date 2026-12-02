@@ -3,8 +3,8 @@ use std::sync::Arc;
 use bytes::Bytes;
 use igcfile::{
     ARecord, AltitudeDatum, BRecord, CRecord, DRecord, Date, ERecord, ExtensionEntry,
-    ExtensionRecord, Extensions, FRecord, FlightDate, HRecord, HSource, HValue, LRecord, Policy,
-    Reader, Record, TaskDeclaration, TaskPoint, Text, Time, Tlc, Writer, split_latitude,
+    ExtensionRecord, Extensions, FRecord, FlightDate, GRecord, HRecord, HSource, HValue, LRecord,
+    Policy, Reader, Record, TaskDeclaration, TaskPoint, Text, Time, Tlc, Writer, split_latitude,
     split_longitude,
 };
 use proptest::prelude::*;
@@ -168,6 +168,15 @@ fn d_record() -> impl Strategy<Value = Record> {
     })
 }
 
+/// Raw bytes that a line can hold.
+fn raw_bytes() -> impl Strategy<Value = Bytes> {
+    proptest::collection::vec(0x20u8..=0xff, 0..24).prop_map(Bytes::from)
+}
+
+fn g_record() -> impl Strategy<Value = Record> {
+    raw_bytes().prop_map(|data| Record::G(GRecord { data }))
+}
+
 fn e_record() -> impl Strategy<Value = Record> {
     let code = "[!-~]{3}".prop_map(|code| Tlc::new_lenient(code.as_bytes()).unwrap());
     let fields = (time(), code, text("[ -}]{0,40}"));
@@ -175,11 +184,8 @@ fn e_record() -> impl Strategy<Value = Record> {
 }
 
 fn f_record() -> impl Strategy<Value = Record> {
-    let satellites = proptest::collection::vec(0x20u8..=0xff, 0..24);
-    (time(), satellites).prop_map(|(time, satellites)| {
-        let satellites = Bytes::from(satellites);
-        Record::F(FRecord { time, satellites })
-    })
+    let fields = (time(), raw_bytes());
+    fields.prop_map(|(time, satellites)| Record::F(FRecord { time, satellites }))
 }
 
 fn l_record() -> impl Strategy<Value = Record> {
@@ -290,6 +296,7 @@ fn record() -> impl Strategy<Value = Record> {
         d_record(),
         e_record(),
         f_record(),
+        g_record(),
         h_record(),
         i_record,
         l_record()

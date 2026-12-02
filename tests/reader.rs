@@ -3,8 +3,8 @@ use std::sync::Arc;
 use bytes::Bytes;
 use igcfile::{
     ARecord, AltitudeDatum, BRecord, CRecord, DRecord, Date, ERecord, ExtensionEntry,
-    ExtensionRecord, Extensions, FRecord, FlightDate, HRecord, HSource, HValue, LRecord, Line,
-    LineError, LineErrorKind, Policy, Reader, Record, TaskDeclaration, TaskPoint, Text, Time,
+    ExtensionRecord, Extensions, FRecord, FlightDate, GRecord, HRecord, HSource, HValue, LRecord,
+    Line, LineError, LineErrorKind, Policy, Reader, Record, TaskDeclaration, TaskPoint, Text, Time,
     Timestamp, Tlc, Violation,
 };
 
@@ -501,6 +501,18 @@ fn reads_d_records() {
 fn d_records_other_than_a_qualifier_and_a_station_id_are_malformed() {
     let input = b"D\r\nD2\r\nD30331\r\nD2033\r\nD203311\r\nD2 331\r\n";
     let expected = [1, 2, 3, 4, 5, 6].map(|number| malformed(number, b'D'));
+    assert_eq!(read(input, Policy::strict()), expected);
+    assert_eq!(read(input, Policy::lenient()), expected);
+}
+
+#[test]
+fn reads_g_records_as_raw_bytes() {
+    let input = b"GREJNGJJJGJJ1J\r\nG\r\n";
+    let g_line = |number, data| {
+        let data = Bytes::from_static(data);
+        untimed_line(number, Record::G(GRecord { data }))
+    };
+    let expected = [g_line(1, b"REJNGJJJGJJ1J"), g_line(2, b"")];
     assert_eq!(read(input, Policy::strict()), expected);
     assert_eq!(read(input, Policy::lenient()), expected);
 }

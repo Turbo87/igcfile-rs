@@ -19,7 +19,7 @@ pub use policy::Policy;
 pub use reader::{Line, LineError, LineErrorKind, Reader, Violation};
 pub use record::{
     ARecord, AltitudeDatum, BRecord, CRecord, DRecord, ERecord, ExtensionEntry, ExtensionRecord,
-    Extensions, FRecord, FlightDate, HRecord, HSource, HValue, InvalidExtensionRecord,
+    Extensions, FRecord, FlightDate, GRecord, HRecord, HSource, HValue, InvalidExtensionRecord,
     InvalidExtensions, LRecord, Record, TaskDeclaration, TaskPoint, split_latitude,
     split_longitude,
 };

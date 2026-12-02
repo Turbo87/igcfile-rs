@@ -2,8 +2,8 @@ use std::io;
 
 use bytes::Bytes;
 
-use super::{check_time, parse_time, write_time};
-use crate::{InvalidRecord, LineErrorKind, Time, WriteError};
+use super::{check_raw_bytes, check_time, parse_time, write_time};
+use crate::{LineErrorKind, Time, WriteError};
 
 /// The F record, which holds the satellites in use for the fixes that follow.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,9 +30,7 @@ impl FRecord {
 
     pub(crate) fn write(&self, out: &mut impl io::Write) -> Result<(), WriteError> {
         check_time(self.time)?;
-        if self.satellites.iter().any(|&byte| byte < 0x20) {
-            return Err(InvalidRecord::ControlBytes.into());
-        }
+        check_raw_bytes(&self.satellites)?;
         out.write_all(b"F")?;
         write_time(out, self.time)?;
         Ok(out.write_all(&self.satellites)?)

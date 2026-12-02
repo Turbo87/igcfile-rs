@@ -4,9 +4,9 @@ use std::sync::Arc;
 use bytes::Bytes;
 use igcfile::{
     ARecord, AltitudeDatum, BRecord, CRecord, DRecord, Date, ERecord, ExtensionEntry,
-    ExtensionRecord, Extensions, FRecord, FlightDate, HRecord, HSource, HValue, InvalidRecord,
-    LRecord, Record, TaskDeclaration, TaskPoint, Text, Time, Tlc, WriteError, Writer,
-    split_latitude, split_longitude,
+    ExtensionRecord, Extensions, FRecord, FlightDate, GRecord, HRecord, HSource, HValue,
+    InvalidRecord, LRecord, Record, TaskDeclaration, TaskPoint, Text, Time, Tlc, WriteError,
+    Writer, split_latitude, split_longitude,
 };
 
 fn a_record(
@@ -207,6 +207,19 @@ fn writes_d_records_with_crlf() {
     let station_id = InvalidRecord::StationId;
     let rejected = rejection(&record(true, 10_000));
     assert_matches!(rejected, WriteError::Invalid(error) if error == station_id);
+}
+
+#[test]
+fn writes_g_records_with_crlf() {
+    let record = |data| {
+        Record::G(GRecord {
+            data: Bytes::from_static(data),
+        })
+    };
+    assert_eq!(write(&record(b"REJNGJJJGJJ1J")), b"GREJNGJJJGJJ1J\r\n");
+    let control = InvalidRecord::ControlBytes;
+    let rejected = rejection(&record(b"REJ\r\nG"));
+    assert_matches!(rejected, WriteError::Invalid(error) if error == control);
 }
 
 #[test]

@@ -70,7 +70,7 @@ pub enum InvalidRecord {
     #[error("the altitude is below -9999")]
     Altitude,
     /// Raw bytes below 0x20, such as a CR or LF in the satellites of an F
-    /// record, which would break the line.
+    /// record or the data of a G record, which would break the line.
     #[error("the raw bytes of the record hold a byte below 0x20")]
     ControlBytes,
     /// Extensions whose declaration differs from that of the last I record
@@ -102,6 +102,7 @@ impl<W: io::Write> Writer<W> {
             Record::D(record) => record.write(&mut self.inner)?,
             Record::E(record) => record.write(&mut self.inner)?,
             Record::F(record) => record.write(&mut self.inner)?,
+            Record::G(record) => record.write(&mut self.inner)?,
             Record::H(record) => record.write(&mut self.inner)?,
             Record::I(record) => {
                 self.inner.write_all(b"I")?;

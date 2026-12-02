@@ -11,6 +11,7 @@ pub mod d;
 pub mod e;
 pub mod extension;
 pub mod f;
+pub mod g;
 pub mod h;
 pub mod l;
 
@@ -23,6 +24,7 @@ pub use extension::{
     ExtensionEntry, ExtensionRecord, Extensions, InvalidExtensionRecord, InvalidExtensions,
 };
 pub use f::FRecord;
+pub use g::GRecord;
 pub use h::{AltitudeDatum, FlightDate, HRecord, HSource, HValue};
 pub use l::LRecord;
 
@@ -35,6 +37,7 @@ pub enum Record {
     D(DRecord),
     E(ERecord),
     F(FRecord),
+    G(GRecord),
     H(HRecord),
     /// The declaration of the extensions of the B records that follow.
     I(Arc<ExtensionRecord>),
@@ -84,6 +87,15 @@ fn parse_time(field: &[u8; 6]) -> Option<Time> {
 fn check_time(time: Time) -> Result<(), InvalidRecord> {
     if time.nanosecond() != 0 {
         return Err(InvalidRecord::FractionalSecond);
+    }
+    Ok(())
+}
+
+/// Fails for raw bytes below 0x20, such as a CR or LF that would break the
+/// line.
+fn check_raw_bytes(bytes: &[u8]) -> Result<(), InvalidRecord> {
+    if bytes.iter().any(|&byte| byte < 0x20) {
+        return Err(InvalidRecord::ControlBytes);
     }
     Ok(())
 }
