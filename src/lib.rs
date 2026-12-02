@@ -1,6 +1,7 @@
 //! A reader and writer for IGC flight recorder files.
 
 mod date_time;
+mod dating;
 mod policy;
 mod reader;
 mod record;
@@ -8,7 +9,7 @@ mod text;
 mod tlc;
 mod writer;
 
-pub use date_time::{Date, InvalidDate, InvalidTime, Time};
+pub use date_time::{Date, InvalidDate, InvalidTime, Time, Timestamp};
 pub use policy::Policy;
 pub use reader::{Line, LineError, LineErrorKind, Reader, Violation};
 pub use record::{

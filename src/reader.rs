@@ -2,8 +2,11 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 
+use crate::dating::Dating;
 use crate::record::b::FIRST_EXTENSION_BYTE;
-use crate::{ARecord, BRecord, ERecord, ExtensionRecord, HRecord, LRecord, Policy, Record};
+use crate::{
+    ARecord, BRecord, ERecord, ExtensionRecord, HRecord, HValue, LRecord, Policy, Record, Timestamp,
+};
 
 /// Reads the lines of a whole IGC file.
 ///
@@ -17,6 +20,9 @@ pub struct Reader {
     policy: Policy,
     /// The declaration of the last I record that wasn't a line error.
     fix_declaration: Arc<ExtensionRecord>,
+    /// Whether a B record without a line error came before.
+    after_first_fix: bool,
+    dating: Dating,
 }
 
 /// A line that holds a record.
@@ -25,6 +31,9 @@ pub struct Line {
     /// The number of the line in the file, from 1.
     pub number: usize,
     pub record: Record,
+    /// The date and time of a B or E record. The time of a B record includes
+    /// its TDS fraction.
+    pub timestamp: Option<Timestamp>,
 }
 
 /// A line that is malformed or breaks the policy.
@@ -46,7 +55,8 @@ pub enum LineErrorKind {
     Policy(Violation),
 }
 
-/// The policy setting that a line breaks.
+/// The policy setting that a line breaks, or a dating rule that no setting
+/// allows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Violation {
     #[error("the line doesn't end with CRLF")]
@@ -77,6 +87,14 @@ pub enum Violation {
     ThreeDigitBytePositions,
     #[error("the length of the extensions differs from the declaration")]
     ExtensionLengthMismatch,
+    #[error("the header record comes after the first B record")]
+    HeadersAfterFirstFix,
+    #[error("the time steps back from the latest B record")]
+    BackwardTimeStep,
+    #[error("the timed record comes before the DTE line")]
+    TimedRecordBeforeDate,
+    #[error("the DTE date differs from an earlier one")]
+    ConflictingDate,
 }
 
 impl Reader {
@@ -87,6 +105,8 @@ impl Reader {
             line_number: 0,
             policy,
             fix_declaration: Arc::default(),
+            after_first_fix: false,
+            dating: Dating::default(),
         }
     }
 
@@ -139,6 +159,31 @@ impl Reader {
         }
     }
 
+    /// Checks the record against the lines before it, updates the state that
+    /// later lines depend on and returns the timestamp of a timed record.
+    fn track_record(&mut self, record: &Record) -> Result<Option<Timestamp>, LineErrorKind> {
+        let policy = &self.policy;
+        let header = matches!(record, Record::A(_) | Record::H(_) | Record::I(_));
+        if header && self.after_first_fix && !policy.allow_headers_after_first_fix {
+            return Err(LineErrorKind::Policy(Violation::HeadersAfterFirstFix));
+        }
+        match record {
+            Record::B(record) => {
+                let timestamp = self.dating.date_fix(record.time(), policy)?;
+                self.after_first_fix = true;
+                return Ok(Some(timestamp));
+            }
+            Record::E(record) => return self.dating.date(record.time, policy).map(Some),
+            Record::H(HRecord {
+                value: HValue::FlightDate(flight_date),
+                ..
+            }) => self.dating.set_date(flight_date.date)?,
+            Record::I(declaration) => self.fix_declaration = declaration.clone(),
+            Record::A(_) | Record::H(_) | Record::L(_) => {}
+        }
+        Ok(None)
+    }
+
     fn read_a_record(&self, rest: &Bytes) -> Result<ARecord, LineErrorKind> {
         if self.line_number != 1 && !self.policy.allow_misplaced_a_record {
             return Err(LineErrorKind::Policy(Violation::MisplacedARecord));
@@ -167,11 +212,14 @@ impl Iterator for Reader {
                 let blank = LineErrorKind::Policy(Violation::BlankLine);
                 return Some(Err(error(None, blank)));
             };
-            let line = self.read_record(&content, crlf);
-            if let Ok(Record::I(declaration)) = &line {
-                self.fix_declaration = declaration.clone();
-            }
-            let line = line.map(|record| Line { number, record });
+            let line = self.read_record(&content, crlf).and_then(|record| {
+                let timestamp = self.track_record(&record)?;
+                Ok(Line {
+                    number,
+                    record,
+                    timestamp,
+                })
+            });
             return Some(line.map_err(|kind| error(Some(record_type), kind)));
         }
     }

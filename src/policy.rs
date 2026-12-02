@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use crate::record::a::ARecordParsePolicy;
 use crate::record::extension::ExtensionRecordParsePolicy;
 use crate::record::h::HRecordParsePolicy;
@@ -22,7 +24,12 @@ pub struct Policy {
     pub(crate) allow_duplicate_extension_codes: bool,
     pub(crate) allow_three_digit_byte_positions: bool,
     pub(crate) allow_extension_length_mismatch: bool,
+    pub(crate) allow_headers_after_first_fix: bool,
+    pub(crate) max_backward_time_step: Duration,
+    pub(crate) rollover_after: Duration,
 }
+
+const TWELVE_HOURS: Duration = Duration::from_secs(12 * 60 * 60);
 
 impl Policy {
     /// Accepts only what the specification allows.
@@ -42,6 +49,9 @@ impl Policy {
             allow_duplicate_extension_codes: false,
             allow_three_digit_byte_positions: false,
             allow_extension_length_mismatch: false,
+            allow_headers_after_first_fix: false,
+            max_backward_time_step: Duration::ZERO,
+            rollover_after: TWELVE_HOURS,
         }
     }
 
@@ -63,6 +73,9 @@ impl Policy {
             allow_duplicate_extension_codes: true,
             allow_three_digit_byte_positions: true,
             allow_extension_length_mismatch: true,
+            allow_headers_after_first_fix: true,
+            max_backward_time_step: TWELVE_HOURS,
+            rollover_after: TWELVE_HOURS,
         }
     }
 
@@ -156,6 +169,33 @@ impl Policy {
     /// the I record, which then returns `None` for every extension lookup.
     pub const fn allow_extension_length_mismatch(mut self, allow: bool) -> Policy {
         self.allow_extension_length_mismatch = allow;
+        self
+    }
+
+    /// A, H and I records after the first B record, such as the header block
+    /// of a second flight appended to the file. A new I record then takes
+    /// over, and a DTE line resets the date and the clock.
+    pub const fn allow_headers_after_first_fix(mut self, allow: bool) -> Policy {
+        self.allow_headers_after_first_fix = allow;
+        self
+    }
+
+    /// The largest step back from the latest B record time that dates a timed
+    /// record on the current day. A larger step back, up to `rollover_after`,
+    /// is a line error. A value above `rollover_after` acts as
+    /// `rollover_after`.
+    pub const fn max_backward_time_step(mut self, step: Duration) -> Policy {
+        self.max_backward_time_step = step;
+        self
+    }
+
+    /// The step back from the latest B record time beyond which a timed record
+    /// starts a new day, such as from `235959` to `000001`. A time of day up
+    /// to this value behind the clock steps back, across midnight if needed,
+    /// and any other time steps forward. A value of 24 hours or more leaves
+    /// no time that steps forward.
+    pub const fn rollover_after(mut self, step: Duration) -> Policy {
+        self.rollover_after = step;
         self
     }
 

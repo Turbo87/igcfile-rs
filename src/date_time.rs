@@ -1,3 +1,5 @@
+use std::fmt;
+
 /// A calendar date in the proleptic Gregorian calendar, with a year from 0 to
 /// 9999.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -102,5 +104,47 @@ impl Time {
     /// The fraction of the second in nanoseconds.
     pub const fn nanosecond(&self) -> u32 {
         self.nanosecond
+    }
+
+    pub(crate) fn nanoseconds_since_midnight(self) -> i64 {
+        let minutes = i64::from(self.hour) * 60 + i64::from(self.minute);
+        let seconds = minutes * 60 + i64::from(self.second);
+        seconds * NANOSECONDS_PER_SECOND + i64::from(self.nanosecond)
+    }
+}
+
+const NANOSECONDS_PER_SECOND: i64 = 1_000_000_000;
+pub(crate) const NANOSECONDS_PER_DAY: i64 = 24 * 60 * 60 * NANOSECONDS_PER_SECOND;
+
+/// A point in time as the date of a DTE line and the time since its midnight
+/// in UTC.
+///
+/// The time counts past a day after midnight and below zero before it, so
+/// dating needs no calendar arithmetic. The `Debug` output shows the date, the
+/// days from it when not zero and the time of day, such as
+/// `2024-06-24 (+1) 00:12:43`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Timestamp {
+    pub date: Date,
+    /// The nanoseconds since midnight UTC at the start of `date`.
+    pub nanoseconds: i64,
+}
+
+impl fmt::Debug for Timestamp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Date { year, month, day } = self.date;
+        write!(f, "{year:04}-{month:02}-{day:02}")?;
+        let days = self.nanoseconds.div_euclid(NANOSECONDS_PER_DAY);
+        if days != 0 {
+            write!(f, " ({days:+})")?;
+        }
+        let time_of_day = self.nanoseconds.rem_euclid(NANOSECONDS_PER_DAY);
+        let seconds = time_of_day / NANOSECONDS_PER_SECOND;
+        let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+        write!(f, " {hour:02}:{minute:02}:{second:02}")?;
+        match time_of_day % NANOSECONDS_PER_SECOND {
+            0 => Ok(()),
+            nanosecond => write!(f, ".{nanosecond:09}"),
+        }
     }
 }

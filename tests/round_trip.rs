@@ -237,8 +237,24 @@ fn record() -> impl Strategy<Value = Record> {
     ]
 }
 
+/// The DTE line that dates the timed records after it.
+fn dte() -> Record {
+    let date = Date::new(2024, 5, 1).unwrap();
+    let flight_date = FlightDate {
+        date,
+        flight_number: None,
+    };
+    let value = HValue::FlightDate(flight_date);
+    Record::H(HRecord::new(HSource::FlightRecorder, None, value))
+}
+
 fn records() -> impl Strategy<Value = Vec<Record>> {
-    prop_oneof![record().prop_map(|record| vec![record]), extended_fixes()]
+    let record = record().prop_map(|record| match record {
+        Record::B(_) | Record::E(_) => vec![dte(), record],
+        record => vec![record],
+    });
+    let fixes = extended_fixes().prop_map(|fixes| [vec![dte()], fixes].concat());
+    prop_oneof![record, fixes]
 }
 
 /// Any coordinate up to `max_degrees`, favouring values just below a whole
@@ -288,7 +304,7 @@ proptest! {
             gnss_altitude: 558,
             extensions,
         };
-        let written = write(&[Record::I(declaration), Record::B(fix)]);
+        let written = write(&[dte(), Record::I(declaration), Record::B(fix)]);
         let reader = Reader::new(written.clone(), Policy::strict());
         let read: Vec<_> = reader.map(|line| line.unwrap().record).collect();
         prop_assert_eq!(write(&read), written);

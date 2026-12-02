@@ -1,4 +1,4 @@
-use igcfile::{Date, InvalidDate, InvalidTime, Time};
+use igcfile::{Date, InvalidDate, InvalidTime, Time, Timestamp};
 
 #[test]
 fn date_holds_its_fields() {
@@ -64,4 +64,19 @@ fn times_order_by_their_fraction_within_a_second() {
         Time::new(11, 0, 0).unwrap(),
     ];
     assert!(times.is_sorted_by(|a, b| a < b));
+}
+
+#[test]
+fn timestamps_debug_print_as_date_day_and_time_of_day() {
+    let debug = |nanoseconds| {
+        let date = Date::new(2024, 6, 24).unwrap();
+        format!("{:?}", Timestamp { date, nanoseconds })
+    };
+    let hour = 3_600_000_000_000;
+    assert_eq!(debug(9 * hour + 5_000_000_000), "2024-06-24 09:00:05");
+    assert_eq!(
+        debug(24 * hour + 763_500_000_000),
+        "2024-06-24 (+1) 00:12:43.500000000"
+    );
+    assert_eq!(debug(-1), "2024-06-24 (-1) 23:59:59.999999999");
 }

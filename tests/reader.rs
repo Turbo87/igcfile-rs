@@ -4,7 +4,7 @@ use bytes::Bytes;
 use igcfile::{
     ARecord, AltitudeDatum, BRecord, Date, ERecord, ExtensionEntry, ExtensionRecord, Extensions,
     FlightDate, HRecord, HSource, HValue, LRecord, Line, LineError, LineErrorKind, Policy, Reader,
-    Record, Text, Time, Tlc, Violation,
+    Record, Text, Time, Timestamp, Tlc, Violation,
 };
 
 type Item = Result<Line, LineError>;
@@ -15,20 +15,57 @@ fn read(input: &[u8], policy: Policy) -> Vec<Item> {
 
 fn a_line(number: usize, record: ARecord) -> Item {
     let record = Record::A(record);
-    Ok(Line { number, record })
+    untimed_line(number, record)
 }
 
 fn l_line(number: usize, source: &[u8], text: &'static str) -> Item {
     let source = Tlc::new_lenient(source).unwrap();
     let text = Text::from_static(text);
     let record = Record::L(LRecord { source, text });
-    Ok(Line { number, record })
+    untimed_line(number, record)
 }
 
 fn h_line(number: usize, source: HSource, name: Option<&'static str>, value: HValue) -> Item {
     let friendly_name = name.map(Text::from_static);
     let record = Record::H(HRecord::new(source, friendly_name, value));
-    Ok(Line { number, record })
+    untimed_line(number, record)
+}
+
+fn untimed_line(number: usize, record: Record) -> Item {
+    Ok(Line {
+        number,
+        record,
+        timestamp: None,
+    })
+}
+
+/// The line that dates the timed records of [`dated()`] input.
+const DTE: &str = "HFDTE010524\r\n";
+
+fn dated(input: &str) -> String {
+    format!("{DTE}{input}")
+}
+
+fn dte_line(number: usize) -> Item {
+    h_line(
+        number,
+        HSource::FlightRecorder,
+        None,
+        flight_date(2024, 5, 1, None),
+    )
+}
+
+fn timed_line(number: usize, record: Record, time: Time) -> Item {
+    let date = Date::new(2024, 5, 1).unwrap();
+    let seconds = (i64::from(time.hour()) * 60 + i64::from(time.minute())) * 60;
+    let seconds = seconds + i64::from(time.second());
+    let nanoseconds = seconds * 1_000_000_000 + i64::from(time.nanosecond());
+    let timestamp = Some(Timestamp { date, nanoseconds });
+    Ok(Line {
+        number,
+        record,
+        timestamp,
+    })
 }
 
 fn error(line_number: usize, record_type: Option<u8>, kind: LineErrorKind) -> Item {
@@ -312,32 +349,34 @@ fn e_line(
     code: &[u8],
     text: &'static str,
 ) -> Item {
+    let time = Time::new(hour, minute, second).unwrap();
     let record = Record::E(ERecord {
-        time: Time::new(hour, minute, second).unwrap(),
+        time,
         code: Tlc::new_lenient(code).unwrap(),
         text: Text::from_static(text),
     });
-    Ok(Line { number, record })
+    timed_line(number, record, time)
 }
 
 #[test]
 fn reads_e_records() {
-    let input = b"E104533PEV\r\nE235959ATS102312 extra\r\n";
+    let input = dated("E104533PEV\r\nE235959ATS102312 extra\r\n");
     let expected = [
-        e_line(1, (10, 45, 33), b"PEV", ""),
-        e_line(2, (23, 59, 59), b"ATS", "102312 extra"),
+        dte_line(1),
+        e_line(2, (10, 45, 33), b"PEV", ""),
+        e_line(3, (23, 59, 59), b"ATS", "102312 extra"),
     ];
-    assert_eq!(read(input, Policy::strict()), expected);
-    assert_eq!(read(input, Policy::lenient()), expected);
+    assert_eq!(read(input.as_bytes(), Policy::strict()), expected);
+    assert_eq!(read(input.as_bytes(), Policy::lenient()), expected);
 }
 
 #[test]
 fn nonstandard_e_record_codes_violate_strict() {
-    let input = b"E104533pev\r\n";
-    let nonstandard = violation(1, Some(b'E'), Violation::NonstandardCode);
-    assert_eq!(read(input, Policy::strict()), [nonstandard]);
-    let lines = read(input, Policy::lenient());
-    assert_eq!(lines, [e_line(1, (10, 45, 33), b"pev", "")]);
+    let input = dated("E104533pev\r\n");
+    let nonstandard = violation(2, Some(b'E'), Violation::NonstandardCode);
+    assert_eq!(read(input.as_bytes(), Policy::strict())[1..], [nonstandard]);
+    let lines = read(input.as_bytes(), Policy::lenient());
+    assert_eq!(lines[1..], [e_line(2, (10, 45, 33), b"pev", "")]);
 }
 
 #[test]
@@ -492,13 +531,14 @@ fn lenient_reads_unparsable_known_headers_as_other() {
 }
 
 fn b_line(number: usize, record: BRecord) -> Item {
-    let record = Record::B(record);
-    Ok(Line { number, record })
+    let time = record.time();
+    timed_line(number, Record::B(record), time)
 }
 
 #[test]
 fn reads_b_records() {
-    let input = b"B1101355206343N00006198WA0058700558\r\nB2359593330000S18000000EV-0012-9999\r\n";
+    let input =
+        dated("B1101355206343N00006198WA0058700558\r\nB2259593330000S18000000EV-0012-9999\r\n");
     let north_west = BRecord {
         time: Time::new(11, 1, 35).unwrap(),
         latitude: (52.0 * 60_000.0 + 6_343.0) / 60_000.0,
@@ -509,7 +549,7 @@ fn reads_b_records() {
         extensions: Extensions::default(),
     };
     let south_east = BRecord {
-        time: Time::new(23, 59, 59).unwrap(),
+        time: Time::new(22, 59, 59).unwrap(),
         latitude: -33.5,
         longitude: 180.0,
         valid: false,
@@ -517,9 +557,9 @@ fn reads_b_records() {
         gnss_altitude: -9999,
         extensions: Extensions::default(),
     };
-    let expected = [b_line(1, north_west), b_line(2, south_east)];
-    assert_eq!(read(input, Policy::strict()), expected);
-    assert_eq!(read(input, Policy::lenient()), expected);
+    let expected = [dte_line(1), b_line(2, north_west), b_line(3, south_east)];
+    assert_eq!(read(input.as_bytes(), Policy::strict()), expected);
+    assert_eq!(read(input.as_bytes(), Policy::lenient()), expected);
 }
 
 #[test]
@@ -565,8 +605,7 @@ fn i_line(number: usize, entries: &[(Tlc, u8, u8)]) -> Item {
         width,
     });
     let record = ExtensionRecord::new_lenient(entries).unwrap();
-    let record = Record::I(Arc::new(record));
-    Ok(Line { number, record })
+    untimed_line(number, Record::I(Arc::new(record)))
 }
 
 #[test]
@@ -696,52 +735,51 @@ fn extended_b_line(number: usize, extensions: Extensions) -> Item {
 
 #[test]
 fn reads_b_record_extensions_as_the_last_i_record_declares_them() {
-    let input = format!("I023638FXA3941ENL\r\n{FIX}012345\r\nI013638FXA\r\n{FIX}678\r\n");
+    let input = dated(&format!(
+        "I023638FXA3941ENL\r\n{FIX}012345\r\nI013638FXA\r\n{FIX}678\r\n"
+    ));
     let first = declaration(&[(Tlc::FXA, 3), (Tlc::ENL, 3)]);
     let second = declaration(&[(Tlc::FXA, 3)]);
     let extensions = Extensions::new(first.clone(), &b"012345"[..]).unwrap();
     let replaced = Extensions::new(second.clone(), &b"678"[..]).unwrap();
     let expected = [
-        Ok(Line {
-            number: 1,
-            record: Record::I(first),
-        }),
-        extended_b_line(2, extensions),
-        Ok(Line {
-            number: 3,
-            record: Record::I(second),
-        }),
-        extended_b_line(4, replaced),
+        dte_line(1),
+        untimed_line(2, Record::I(first)),
+        extended_b_line(3, extensions),
+        untimed_line(4, Record::I(second)),
+        extended_b_line(5, replaced),
     ];
-    assert_eq!(read(input.as_bytes(), Policy::strict()), expected);
+    let policy = Policy::strict().allow_headers_after_first_fix(true);
+    assert_eq!(read(input.as_bytes(), policy), expected);
 }
 
 #[test]
 fn i_records_with_errors_leave_the_previous_declaration_active() {
     let input = format!("I0136\r\n{FIX}\r\nI013638FXA\r\nI023638FXA4042ENL\r\n{FIX}012\r\n");
-    let lines = read(input.as_bytes(), Policy::strict());
-    assert_eq!(lines[0], malformed(1, b'I'));
-    assert_eq!(lines[1], extended_b_line(2, Extensions::default()));
-    let gaps = violation(4, Some(b'I'), Violation::ExtensionGaps);
+    let policy = Policy::strict().allow_headers_after_first_fix(true);
+    let lines = read(dated(&input).as_bytes(), policy);
+    assert_eq!(lines[1], malformed(2, b'I'));
+    assert_eq!(lines[2], extended_b_line(3, Extensions::default()));
+    let gaps = violation(5, Some(b'I'), Violation::ExtensionGaps);
     let declaration = declaration(&[(Tlc::FXA, 3)]);
     let extensions = Extensions::new(declaration, &b"012"[..]).unwrap();
-    assert_eq!(lines[3..], [gaps, extended_b_line(5, extensions)]);
+    assert_eq!(lines[4..], [gaps, extended_b_line(6, extensions)]);
 }
 
 #[test]
 fn extension_length_mismatches_violate_strict() {
-    let input = format!("{FIX}X\r\nI013638FXA\r\n{FIX}01\r\n{FIX}0123\r\n");
+    let input = dated(&format!("{FIX}X\r\nI013638FXA\r\n{FIX}01\r\n{FIX}0123\r\n"));
     let mismatch = |number| violation(number, Some(b'B'), Violation::ExtensionLengthMismatch);
     let lines = read(input.as_bytes(), Policy::strict());
-    assert_eq!(lines[..1], [mismatch(1)]);
-    assert_eq!(lines[2..], [mismatch(3), mismatch(4)]);
+    assert_eq!(lines[1], mismatch(2));
+    assert_eq!(lines[3..], [mismatch(4), mismatch(5)]);
 
     let lines = read(input.as_bytes(), Policy::lenient());
     let empty = Arc::new(ExtensionRecord::new([]).unwrap());
     let extensions = Extensions::new_lenient(empty, &b"X"[..]).unwrap();
-    assert_eq!(lines[0], extended_b_line(1, extensions));
+    assert_eq!(lines[1], extended_b_line(2, extensions));
     let declaration = declaration(&[(Tlc::FXA, 3)]);
-    for (index, bytes) in [(2, &b"01"[..]), (3, b"0123")] {
+    for (index, bytes) in [(3, &b"01"[..]), (4, b"0123")] {
         let extensions = Extensions::new_lenient(declaration.clone(), bytes).unwrap();
         assert_eq!(lines[index], extended_b_line(index + 1, extensions));
         let Ok(Line {
@@ -765,9 +803,9 @@ fn lad_lod_and_tds_values_that_arent_all_digits_are_malformed() {
             assert_eq!(lines[1], malformed(2, b'B'), "{extensions}");
         }
     }
-    let input = format!("{i_line}\r\n{FIX}45451\r\n");
+    let input = dated(&format!("{i_line}\r\n{FIX}45451\r\n"));
     let declaration = declaration(&[(Tlc::LAD, 2), (Tlc::LOD, 2), (Tlc::TDS, 1)]);
     let extensions = Extensions::new(declaration, &b"45451"[..]).unwrap();
     let lines = read(input.as_bytes(), Policy::strict());
-    assert_eq!(lines[1], extended_b_line(2, extensions));
+    assert_eq!(lines[2], extended_b_line(3, extensions));
 }
