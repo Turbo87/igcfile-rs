@@ -41,6 +41,8 @@ pub enum Record {
     H(HRecord),
     /// The declaration of the extensions of the B records that follow.
     I(Arc<ExtensionRecord>),
+    /// The declaration of the extensions of the K records that follow.
+    J(Arc<ExtensionRecord>),
     L(LRecord),
 }
 

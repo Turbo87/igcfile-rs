@@ -738,6 +738,65 @@ fn i_line(number: usize, entries: &[(Tlc, u8, u8)]) -> Item {
     untimed_line(number, Record::I(Arc::new(record)))
 }
 
+fn j_line(number: usize, entries: &[(Tlc, u8, u8)]) -> Item {
+    let entries = entries.iter().map(|&(code, offset, width)| ExtensionEntry {
+        code,
+        offset,
+        width,
+    });
+    let record = ExtensionRecord::new_lenient(entries).unwrap();
+    untimed_line(number, Record::J(Arc::new(record)))
+}
+
+#[test]
+fn reads_j_records_with_byte_positions_from_byte_8() {
+    let input = b"J020810WDI1115WVE\r\nJ00\r\n";
+    let expected = [
+        j_line(1, &[(Tlc::WDI, 0, 3), (Tlc::WVE, 3, 5)]),
+        j_line(2, &[]),
+    ];
+    assert_eq!(read(input, Policy::strict()), expected);
+    assert_eq!(read(input, Policy::lenient()), expected);
+}
+
+#[test]
+fn reads_wide_j_record_ranges_from_byte_8_by_the_count() {
+    let input = b"J0108100ABC\r\nJ01101101ABC\r\nJ0208100ABC101103DEF\r\n";
+    let (abc, def) = (Tlc::new(*b"ABC"), Tlc::new(*b"DEF"));
+    let expected = [
+        j_line(1, &[(abc, 0, 93)]),
+        j_line(2, &[(abc, 93, 1)]),
+        j_line(3, &[(abc, 0, 93), (def, 93, 3)]),
+    ];
+    assert_eq!(read(input, Policy::lenient()), expected);
+}
+
+#[test]
+fn j_records_break_the_same_settings_as_i_records() {
+    let input = b"J010911WDI\r\nJ020810WDI1113WDI\r\nJ020857ABC58117DEF\r\n";
+    let violations = [
+        Violation::ExtensionGaps,
+        Violation::DuplicateExtensionCodes,
+        Violation::ThreeDigitBytePositions,
+    ];
+    let lines = read(input, Policy::strict());
+    let expected = violations
+        .into_iter()
+        .zip(1..)
+        .map(|(kind, number)| violation(number, Some(b'J'), kind));
+    assert_eq!(lines, expected.collect::<Vec<_>>());
+    let lines = read(input, Policy::lenient());
+    let expected = [
+        j_line(1, &[(Tlc::WDI, 1, 3)]),
+        j_line(2, &[(Tlc::WDI, 0, 3), (Tlc::WDI, 3, 3)]),
+        j_line(
+            3,
+            &[(Tlc::new(*b"ABC"), 0, 50), (Tlc::new(*b"DEF"), 50, 60)],
+        ),
+    ];
+    assert_eq!(lines, expected);
+}
+
 #[test]
 fn reads_i_records() {
     let input = b"I033638FXA3941ENL4246TAS\r\nI00\r\nI0136381AB  \r\n";

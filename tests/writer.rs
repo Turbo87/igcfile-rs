@@ -404,6 +404,31 @@ fn i_record(entries: &[(&[u8; 3], u8, u8)]) -> Record {
     Record::I(Arc::new(ExtensionRecord::new_lenient(entries).unwrap()))
 }
 
+fn j_record(entries: &[(&[u8; 3], u8, u8)]) -> Record {
+    let Record::I(declaration) = i_record(entries) else {
+        unreachable!()
+    };
+    Record::J(declaration)
+}
+
+#[test]
+fn writes_j_records_with_byte_positions_from_byte_8() {
+    let record = j_record(&[(b"WDI", 0, 3), (b"WVE", 3, 5)]);
+    assert_eq!(write(&record), b"J020810WDI1115WVE\r\n");
+    let record = j_record(&[(b"ABC", 0, 50), (b"DEF", 50, 60)]);
+    assert_eq!(write(&record), b"J020857ABC58117DEF\r\n");
+    let record = j_record(&[(b"ABC", 92, 1)]);
+    assert_eq!(write(&record), b"J01100100ABC\r\n");
+}
+
+#[test]
+fn writes_j_records_with_wide_ranges_from_byte_8() {
+    let record = j_record(&[(b"ABC", 0, 93)]);
+    assert_eq!(write(&record), b"J0108100ABC\r\n");
+    let record = j_record(&[(b"ABC", 93, 1)]);
+    assert_eq!(write(&record), b"J01101101ABC\r\n");
+}
+
 #[test]
 fn writes_i_records_with_one_based_byte_positions() {
     let record = i_record(&[(b"FXA", 0, 3), (b"ENL", 3, 3)]);

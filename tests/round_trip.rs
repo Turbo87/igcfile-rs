@@ -299,6 +299,7 @@ fn record() -> impl Strategy<Value = Record> {
         g_record(),
         h_record(),
         i_record,
+        declaration().prop_map(Record::J),
         l_record()
     ]
 }

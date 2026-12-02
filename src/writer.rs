@@ -2,6 +2,7 @@ use std::io;
 use std::sync::Arc;
 
 use crate::record::b::FIRST_EXTENSION_BYTE;
+use crate::record::extension::FIRST_EXTENSION_BYTE_AFTER_TIME;
 use crate::{ExtensionRecord, Record};
 
 /// Writes records as the lines of an IGC file, each ending with CRLF.
@@ -108,6 +109,10 @@ impl<W: io::Write> Writer<W> {
                 self.inner.write_all(b"I")?;
                 record.write(&mut self.inner, FIRST_EXTENSION_BYTE)?;
                 self.fix_declaration = record.clone();
+            }
+            Record::J(record) => {
+                self.inner.write_all(b"J")?;
+                record.write(&mut self.inner, FIRST_EXTENSION_BYTE_AFTER_TIME)?;
             }
             Record::L(record) => record.write(&mut self.inner)?,
         }

@@ -4,6 +4,7 @@ use bytes::Bytes;
 
 use crate::dating::Dating;
 use crate::record::b::FIRST_EXTENSION_BYTE;
+use crate::record::extension::FIRST_EXTENSION_BYTE_AFTER_TIME;
 use crate::{
     ARecord, BRecord, CRecord, DRecord, ERecord, ExtensionRecord, FRecord, GRecord, HRecord,
     HValue, LRecord, Policy, Record, Timestamp,
@@ -154,21 +155,35 @@ impl Reader {
             b'F' => FRecord::parse(&rest).map(Record::F),
             b'G' => Ok(Record::G(GRecord { data: rest })),
             b'H' => HRecord::parse(&rest, policy.h_record()).map(Record::H),
-            b'I' => {
-                let policy = policy.extension_record();
-                let record = ExtensionRecord::parse(&rest, FIRST_EXTENSION_BYTE, policy);
-                record.map(|record| Record::I(Arc::new(record)))
+            b'I' => self
+                .read_extension_record(&rest, FIRST_EXTENSION_BYTE)
+                .map(Record::I),
+            b'J' => {
+                let first_byte = FIRST_EXTENSION_BYTE_AFTER_TIME;
+                self.read_extension_record(&rest, first_byte).map(Record::J)
             }
             b'L' => LRecord::parse(&rest, policy.allow_nonstandard_codes).map(Record::L),
             _ => Err(LineErrorKind::Malformed),
         }
     }
 
+    fn read_extension_record(
+        &self,
+        rest: &Bytes,
+        first_byte: u16,
+    ) -> Result<Arc<ExtensionRecord>, LineErrorKind> {
+        let policy = self.policy.extension_record();
+        ExtensionRecord::parse(rest, first_byte, policy).map(Arc::new)
+    }
+
     /// Checks the record against the lines before it, updates the state that
     /// later lines depend on and returns the timestamp of a timed record.
     fn track_record(&mut self, record: &Record) -> Result<Option<Timestamp>, LineErrorKind> {
         let policy = &self.policy;
-        let header = matches!(record, Record::A(_) | Record::H(_) | Record::I(_));
+        let header = matches!(
+            record,
+            Record::A(_) | Record::H(_) | Record::I(_) | Record::J(_)
+        );
         if header && self.after_first_fix && !policy.allow_headers_after_first_fix {
             return Err(LineErrorKind::Policy(Violation::HeadersAfterFirstFix));
         }
@@ -191,6 +206,7 @@ impl Reader {
             | Record::D(_)
             | Record::G(_)
             | Record::H(_)
+            | Record::J(_)
             | Record::L(_) => {}
         }
         Ok(None)

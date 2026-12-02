@@ -12,6 +12,10 @@ use crate::{LineErrorKind, Tlc, Violation};
 /// The most entries that the 2-digit count field of an I, J or M record holds.
 const MAX_ENTRIES: usize = 99;
 
+/// The 1-based byte of the first extension of a K or N record, after the
+/// time.
+pub(crate) const FIRST_EXTENSION_BYTE_AFTER_TIME: u16 = 8;
+
 /// The declaration of the extensions that follow the fixed fields of B, K or N
 /// records, which an I, J or M record holds.
 ///

@@ -221,7 +221,13 @@ fn rollover_after_caps_max_backward_time_step() {
 
 #[test]
 fn headers_after_the_first_fix_violate_strict() {
-    let headers = ["AXCSAAA\r\n", DTE, "HFPLTJohn Doe\r\n", "I013636TDS\r\n"];
+    let headers = [
+        "AXCSAAA\r\n",
+        DTE,
+        "HFPLTJohn Doe\r\n",
+        "I013636TDS\r\n",
+        "J010810WDI\r\n",
+    ];
     let input = [&fix("100000"), DTE, &fix("100000"), "LXXXtext\r\n"].concat();
     let input = [input.as_str(), &headers.concat()].concat();
     let policy = Policy::strict().allow_misplaced_a_record(true);
@@ -229,7 +235,7 @@ fn headers_after_the_first_fix_violate_strict() {
     let violations = violations(&input, policy);
     let expected = [Some(Violation::TimedRecordBeforeDate), None, None, None];
     assert_eq!(violations[..4], expected);
-    assert_eq!(violations[4..], [header; 4]);
+    assert_eq!(violations[4..], [header; 5]);
 }
 
 #[test]
