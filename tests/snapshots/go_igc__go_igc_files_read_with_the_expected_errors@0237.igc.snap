@@ -7,7 +7,5 @@ strict:
   A Policy(NonstandardARecordSerial): 1 from line 1
   H Policy(UnparsableKnownHeader): 1 from line 13
   L Policy(BytesOutsideCharset): 1 from line 259
-  L Malformed: 1 from line 260
+  L Policy(LRecordWithoutSource): 1 from line 260
 lenient:
-  line 259 L Malformed
-  line 260 L Malformed

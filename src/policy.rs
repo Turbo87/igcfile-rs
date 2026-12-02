@@ -3,6 +3,7 @@ use std::time::Duration;
 use crate::record::a::ARecordParsePolicy;
 use crate::record::extension::ExtensionRecordParsePolicy;
 use crate::record::h::HRecordParsePolicy;
+use crate::record::l::LRecordParsePolicy;
 
 /// The deviations from the IGC specification that a reader accepts.
 ///
@@ -19,6 +20,7 @@ pub struct Policy {
     pub(crate) allow_nonstandard_a_record_extra_data: bool,
     pub(crate) allow_nonstandard_codes: bool,
     pub(crate) allow_nonstandard_h_record_source: bool,
+    pub(crate) allow_l_record_without_source: bool,
     pub(crate) allow_negative_turnpoints: bool,
     pub(crate) allow_unparsable_known_headers: bool,
     pub(crate) allow_extension_gaps: bool,
@@ -45,6 +47,7 @@ impl Policy {
             allow_nonstandard_a_record_extra_data: false,
             allow_nonstandard_codes: false,
             allow_nonstandard_h_record_source: false,
+            allow_l_record_without_source: false,
             allow_negative_turnpoints: false,
             allow_unparsable_known_headers: false,
             allow_extension_gaps: false,
@@ -70,6 +73,7 @@ impl Policy {
             allow_nonstandard_a_record_extra_data: true,
             allow_nonstandard_codes: true,
             allow_nonstandard_h_record_source: true,
+            allow_l_record_without_source: true,
             allow_negative_turnpoints: true,
             allow_unparsable_known_headers: true,
             allow_extension_gaps: true,
@@ -138,6 +142,13 @@ impl Policy {
     /// `HPCM2Crew2:`.
     pub const fn allow_nonstandard_h_record_source(mut self, allow: bool) -> Policy {
         self.allow_nonstandard_h_record_source = allow;
+        self
+    }
+
+    /// An L record whose first three bytes aren't a code, such as
+    /// `L   FlyChart`, which the reader reads with no source.
+    pub const fn allow_l_record_without_source(mut self, allow: bool) -> Policy {
+        self.allow_l_record_without_source = allow;
         self
     }
 
@@ -222,6 +233,12 @@ impl Policy {
         HRecordParsePolicy {
             allow_nonstandard_source: self.allow_nonstandard_h_record_source,
             allow_unparsable_known_headers: self.allow_unparsable_known_headers,
+        }
+    }
+    pub(crate) const fn l_record(&self) -> LRecordParsePolicy {
+        LRecordParsePolicy {
+            allow_nonstandard_source: self.allow_nonstandard_codes,
+            allow_missing_source: self.allow_l_record_without_source,
         }
     }
     pub(crate) const fn extension_record(&self) -> ExtensionRecordParsePolicy {

@@ -83,6 +83,8 @@ pub enum Violation {
     NonstandardCode,
     #[error("the H record source isn't `F` or `O`")]
     NonstandardHRecordSource,
+    #[error("the L record doesn't start with a three-letter code")]
+    LRecordWithoutSource,
     #[error("the number of turnpoints of the C record is negative")]
     NegativeTurnpoints,
     #[error("the DTE, TZN or FXA value doesn't parse")]
@@ -175,7 +177,7 @@ impl Reader {
                 let allow_mismatch = policy.allow_extension_length_mismatch;
                 KRecord::parse(&rest, declaration, allow_mismatch).map(Record::K)
             }
-            b'L' => LRecord::parse(&rest, policy.allow_nonstandard_codes).map(Record::L),
+            b'L' => LRecord::parse(&rest, policy.l_record()).map(Record::L),
             b'M' => {
                 let first_byte = FIRST_EXTENSION_BYTE_AFTER_TIME;
                 self.read_extension_record(&rest, first_byte).map(Record::M)

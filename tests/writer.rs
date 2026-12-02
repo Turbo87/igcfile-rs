@@ -237,10 +237,25 @@ fn writes_g_records_with_crlf() {
 
 #[test]
 fn writes_l_records_with_crlf() {
-    let source = Tlc::new_lenient(b"CU:").unwrap();
+    let source = Some(Tlc::new_lenient(b"CU:").unwrap());
     let text = Text::from_static(":HPPLTPILOT:Max");
     let record = Record::L(LRecord { source, text });
     assert_eq!(write(&record), b"LCU::HPPLTPILOT:Max\r\n");
+}
+
+#[test]
+fn writes_l_records_without_a_source() {
+    let record = |text| {
+        Record::L(LRecord {
+            source: None,
+            text: Text::from_static(text),
+        })
+    };
+    assert_eq!(write(&record("   FlyChart")), b"L   FlyChart\r\n");
+    assert_eq!(write(&record("CU")), b"LCU\r\n");
+    let source = InvalidRecord::LRecordSource;
+    assert_matches!(rejection(&record("XCSa b")), WriteError::Invalid(error) if error == source);
+    assert_matches!(rejection(&record("CU:")), WriteError::Invalid(error) if error == source);
 }
 
 #[test]

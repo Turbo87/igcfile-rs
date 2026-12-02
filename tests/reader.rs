@@ -19,8 +19,8 @@ fn a_line(number: usize, record: ARecord) -> Item {
     untimed_line(number, record)
 }
 
-fn l_line(number: usize, source: &[u8], text: &'static str) -> Item {
-    let source = Tlc::new_lenient(source).unwrap();
+fn l_line(number: usize, source: Option<&[u8]>, text: &'static str) -> Item {
+    let source = source.map(|source| Tlc::new_lenient(source).unwrap());
     let text = Text::from_static(text);
     let record = Record::L(LRecord { source, text });
     untimed_line(number, record)
@@ -541,9 +541,12 @@ fn reads_g_records_as_raw_bytes() {
 #[test]
 fn reads_l_records() {
     let policy = Policy::strict();
-    assert_eq!(read(b"LXCSa b\r\n", policy), [l_line(1, b"XCS", "a b")]);
-    assert_eq!(read(b"LXCM:\r\n", policy), [l_line(1, b"XCM", ":")]);
-    assert_eq!(read(b"LXCS\r\n", policy), [l_line(1, b"XCS", "")]);
+    assert_eq!(
+        read(b"LXCSa b\r\n", policy),
+        [l_line(1, Some(b"XCS"), "a b")]
+    );
+    assert_eq!(read(b"LXCM:\r\n", policy), [l_line(1, Some(b"XCM"), ":")]);
+    assert_eq!(read(b"LXCS\r\n", policy), [l_line(1, Some(b"XCS"), "")]);
 }
 
 #[test]
@@ -552,15 +555,22 @@ fn nonstandard_l_record_sources_violate_strict() {
     let nonstandard = violation(1, Some(b'L'), Violation::NonstandardCode);
     assert_eq!(read(input, Policy::strict()), [nonstandard]);
     let lines = read(input, Policy::lenient());
-    assert_eq!(lines, [l_line(1, b"CU:", ":HPPLTPILOT:Max")]);
+    assert_eq!(lines, [l_line(1, Some(b"CU:"), ":HPPLTPILOT:Max")]);
 }
 
 #[test]
-fn l_records_without_a_source_are_malformed() {
-    let input = b"L\r\nLCU\r\nLC U\r\n";
-    let expected = [1, 2, 3].map(|number| malformed(number, b'L'));
+fn l_records_without_a_source_violate_strict() {
+    let input = b"L\r\nLCU\r\nL   FlyChart\r\n";
+    let expected =
+        [1, 2, 3].map(|number| violation(number, Some(b'L'), Violation::LRecordWithoutSource));
     assert_eq!(read(input, Policy::strict()), expected);
-    assert_eq!(read(input, Policy::lenient()), expected);
+    let lines = read(input, Policy::lenient());
+    let expected = [
+        l_line(1, None, ""),
+        l_line(2, None, "CU"),
+        l_line(3, None, "   FlyChart"),
+    ];
+    assert_eq!(lines, expected);
 }
 
 #[test]

@@ -35,6 +35,10 @@ pub enum InvalidRecord {
     /// than `F` and `O`, which would read back differently or not at all.
     #[error("the nonstandard H record source isn't an uppercase letter other than `F` and `O`")]
     HRecordSource,
+    /// An L record without a source whose text starts with a code, which
+    /// would read back as the source.
+    #[error("the L record has no source, but its text starts with a three-letter code")]
+    LRecordSource,
     /// A friendly name with a `:`, which would end it early on reading.
     #[error("the friendly name of the H record holds a `:`")]
     FriendlyNameWithColon,

@@ -191,8 +191,11 @@ fn f_record() -> impl Strategy<Value = Record> {
 
 fn l_record() -> impl Strategy<Value = Record> {
     let source = "[!-~]{3}".prop_map(|code| Tlc::new_lenient(code.as_bytes()).unwrap());
-    let fields = (source, text("[ -}]{0,40}"));
-    fields.prop_map(|(source, text)| Record::L(LRecord { source, text }))
+    let with_source = (source.prop_map(Some), text("[ -}]{0,40}"));
+    // Text that doesn't start with a code, which would read back as a source.
+    let without_source = (Just(None), text("[!-}]{0,2}( [ -}]{0,40})?"));
+    prop_oneof![with_source, without_source]
+        .prop_map(|(source, text)| Record::L(LRecord { source, text }))
 }
 
 /// A coordinate in degrees from a whole number of thousandths of a minute, as
