@@ -772,6 +772,26 @@ fn reads_wide_j_record_ranges_from_byte_8_by_the_count() {
 }
 
 #[test]
+fn reads_m_records_with_byte_positions_from_byte_8() {
+    let input = b"M020810ABC11105DEF\r\nM00\r\n";
+    let entries = [(Tlc::new(*b"ABC"), 0, 3), (Tlc::new(*b"DEF"), 3, 95)];
+    let m_line = |number, entries: &[(Tlc, u8, u8)]| {
+        let Ok(Line {
+            record: Record::J(declaration),
+            ..
+        }) = j_line(number, entries)
+        else {
+            unreachable!()
+        };
+        untimed_line(number, Record::M(declaration))
+    };
+    let expected = [m_line(1, &entries), m_line(2, &[])];
+    assert_eq!(read(input, Policy::lenient()), expected);
+    let three_digits = violation(1, Some(b'M'), Violation::ThreeDigitBytePositions);
+    assert_eq!(read(input, Policy::strict())[0], three_digits);
+}
+
+#[test]
 fn j_records_break_the_same_settings_as_i_records() {
     let input = b"J010911WDI\r\nJ020810WDI1113WDI\r\nJ020857ABC58117DEF\r\n";
     let violations = [

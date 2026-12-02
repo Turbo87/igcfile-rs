@@ -126,6 +126,10 @@ impl<W: io::Write> Writer<W> {
                 record.write(&mut self.inner)?;
             }
             Record::L(record) => record.write(&mut self.inner)?,
+            Record::M(record) => {
+                self.inner.write_all(b"M")?;
+                record.write(&mut self.inner, FIRST_EXTENSION_BYTE_AFTER_TIME)?;
+            }
         }
         Ok(self.inner.write_all(b"\r\n")?)
     }

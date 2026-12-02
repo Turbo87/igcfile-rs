@@ -412,6 +412,14 @@ fn j_record(entries: &[(&[u8; 3], u8, u8)]) -> Record {
 }
 
 #[test]
+fn writes_m_records_with_byte_positions_from_byte_8() {
+    let Record::I(declaration) = i_record(&[(b"ABC", 0, 3), (b"DEF", 3, 95)]) else {
+        unreachable!()
+    };
+    assert_eq!(write(&Record::M(declaration)), b"M020810ABC11105DEF\r\n");
+}
+
+#[test]
 fn writes_j_records_with_byte_positions_from_byte_8() {
     let record = j_record(&[(b"WDI", 0, 3), (b"WVE", 3, 5)]);
     assert_eq!(write(&record), b"J020810WDI1115WVE\r\n");

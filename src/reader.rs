@@ -171,6 +171,10 @@ impl Reader {
                 KRecord::parse(&rest, declaration, allow_mismatch).map(Record::K)
             }
             b'L' => LRecord::parse(&rest, policy.allow_nonstandard_codes).map(Record::L),
+            b'M' => {
+                let first_byte = FIRST_EXTENSION_BYTE_AFTER_TIME;
+                self.read_extension_record(&rest, first_byte).map(Record::M)
+            }
             _ => Err(LineErrorKind::Malformed),
         }
     }
@@ -190,7 +194,7 @@ impl Reader {
         let policy = &self.policy;
         let header = matches!(
             record,
-            Record::A(_) | Record::H(_) | Record::I(_) | Record::J(_)
+            Record::A(_) | Record::H(_) | Record::I(_) | Record::J(_) | Record::M(_)
         );
         if header && self.after_first_fix && !policy.allow_headers_after_first_fix {
             return Err(LineErrorKind::Policy(Violation::HeadersAfterFirstFix));
@@ -217,7 +221,8 @@ impl Reader {
             | Record::D(_)
             | Record::G(_)
             | Record::H(_)
-            | Record::L(_) => {}
+            | Record::L(_)
+            | Record::M(_) => {}
         }
         Ok(None)
     }

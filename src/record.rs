@@ -47,6 +47,8 @@ pub enum Record {
     J(Arc<ExtensionRecord>),
     K(KRecord),
     L(LRecord),
+    /// The declaration of the extensions of the N records that follow.
+    M(Arc<ExtensionRecord>),
 }
 
 /// The number that `digits` spell, or `None` unless they are all ASCII digits.
