@@ -9,8 +9,10 @@ use bytes::Bytes;
 use super::number;
 use crate::{LineErrorKind, Tlc, Violation};
 
+mod builder;
 mod value;
 
+pub use builder::{ExtensionsBuilder, InvalidExtensionField, MissingExtensionValue};
 pub use value::{
     EngineNoiseLevel, ExtensionValue, FixAccuracy, GroundSpeed, InvalidExtensionValue,
     OutsideAirTemperature, TotalEnergyVario, TrueAirspeed, TrueTrack, VerticalAcceleration,
@@ -249,9 +251,9 @@ impl Extensions {
             return Err(InvalidExtensions::ControlByte);
         }
         let extensions = Extensions { declaration, bytes };
-        let digits = extensions.iter().all(|(code, value)| {
-            !DIGIT_CODES.contains(&code) || value.iter().all(u8::is_ascii_digit)
-        });
+        let digits = extensions
+            .iter()
+            .all(|(code, value)| has_required_digits(code, value));
         if !digits {
             return Err(InvalidExtensions::NotDigits);
         }
@@ -296,6 +298,11 @@ impl Extensions {
         let last_entry = self.declaration.entries.last();
         self.bytes.len() == last_entry.map_or(0, |entry| entry.range().end)
     }
+}
+
+/// Whether the value is all digits, if its code requires that.
+fn has_required_digits(code: Tlc, value: &[u8]) -> bool {
+    !DIGIT_CODES.contains(&code) || value.iter().all(u8::is_ascii_digit)
 }
 
 fn has_gaps(entries: &[ExtensionEntry]) -> bool {

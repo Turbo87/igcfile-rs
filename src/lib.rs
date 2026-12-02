@@ -19,11 +19,12 @@ pub use policy::Policy;
 pub use reader::{Line, LineError, LineErrorKind, Reader, Violation};
 pub use record::{
     ARecord, AltitudeDatum, BRecord, CRecord, DRecord, ERecord, EngineNoiseLevel, ExtensionEntry,
-    ExtensionRecord, ExtensionValue, Extensions, FRecord, FixAccuracy, FlightDate, GRecord,
-    GroundSpeed, HRecord, HSource, HValue, InvalidExtensionRecord, InvalidExtensionValue,
-    InvalidExtensions, KRecord, LRecord, NRecord, OutsideAirTemperature, Record, TaskDeclaration,
-    TaskPoint, TotalEnergyVario, TrueAirspeed, TrueTrack, VerticalAcceleration, WindDirection,
-    WindSpeed, split_latitude, split_longitude,
+    ExtensionRecord, ExtensionValue, Extensions, ExtensionsBuilder, FRecord, FixAccuracy,
+    FlightDate, GRecord, GroundSpeed, HRecord, HSource, HValue, InvalidExtensionField,
+    InvalidExtensionRecord, InvalidExtensionValue, InvalidExtensions, KRecord, LRecord,
+    MissingExtensionValue, NRecord, OutsideAirTemperature, Record, TaskDeclaration, TaskPoint,
+    TotalEnergyVario, TrueAirspeed, TrueTrack, VerticalAcceleration, WindDirection, WindSpeed,
+    split_latitude, split_longitude,
 };
 pub use text::{InvalidText, Text};
 pub use tlc::{InvalidTlc, Tlc};
