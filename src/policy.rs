@@ -165,8 +165,9 @@ impl Policy {
         self
     }
 
-    /// A B record whose extensions differ in length from the declaration of
-    /// the I record, which then returns `None` for every extension lookup.
+    /// A B or K record whose extensions differ in length from the declaration
+    /// of the I or J record, which then returns `None` for every extension
+    /// lookup. 115 LXNAV files hold K records one byte too long.
     pub const fn allow_extension_length_mismatch(mut self, allow: bool) -> Policy {
         self.allow_extension_length_mismatch = allow;
         self

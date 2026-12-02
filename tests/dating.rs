@@ -56,6 +56,10 @@ fn satellites(time: &str) -> String {
     format!("F{time}0102\r\n")
 }
 
+fn data(time: &str) -> String {
+    format!("K{time}\r\n")
+}
+
 const DTE: &str = "HFDTE010524\r\n";
 
 #[test]
@@ -76,11 +80,16 @@ fn fix_timestamps_include_the_tds_fraction() {
 
 #[test]
 fn timed_records_before_the_dte_line_are_errors() {
-    let records = [fix("100000"), event("100001"), satellites("100001")];
+    let records = [
+        fix("100000"),
+        event("100001"),
+        satellites("100001"),
+        data("100001"),
+    ];
     let input = [&records.concat(), DTE, &fix("100002")].concat();
     let before = Some(Violation::TimedRecordBeforeDate);
     for policy in [Policy::strict(), Policy::lenient()] {
-        let expected = [before, before, before, None, None];
+        let expected = [before, before, before, before, None, None];
         assert_eq!(violations(&input, policy), expected);
     }
 }
@@ -172,11 +181,18 @@ fn the_clock_never_moves_back() {
 }
 
 #[test]
-fn events_and_satellites_dont_move_the_clock() {
-    let records = [event("110000"), satellites("120000"), fix("103000")];
+fn only_fixes_move_the_clock() {
+    let records = [
+        event("110000"),
+        satellites("120000"),
+        data("130000"),
+        fix("103000"),
+    ];
     let input = [DTE, &fix("100000"), &records.concat()].concat();
-    let violations = violations(&input, Policy::strict());
-    assert_eq!(violations, [None; 5]);
+    assert_eq!(violations(&input, Policy::strict()), [None; 6]);
+    let input = [DTE, &fix("100000"), &data("095959")].concat();
+    let backward = Some(Violation::BackwardTimeStep);
+    assert_eq!(violations(&input, Policy::strict()), [None, None, backward]);
 }
 
 #[test]

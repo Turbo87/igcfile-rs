@@ -1,11 +1,12 @@
+use std::iter;
 use std::sync::Arc;
 
 use bytes::Bytes;
 use igcfile::{
     ARecord, AltitudeDatum, BRecord, CRecord, DRecord, Date, ERecord, ExtensionEntry,
-    ExtensionRecord, Extensions, FRecord, FlightDate, GRecord, HRecord, HSource, HValue, LRecord,
-    Policy, Reader, Record, TaskDeclaration, TaskPoint, Text, Time, Tlc, Writer, split_latitude,
-    split_longitude,
+    ExtensionRecord, Extensions, FRecord, FlightDate, GRecord, HRecord, HSource, HValue, KRecord,
+    LRecord, Policy, Reader, Record, TaskDeclaration, TaskPoint, Text, Time, Tlc, Writer,
+    split_latitude, split_longitude,
 };
 use proptest::prelude::*;
 
@@ -221,29 +222,50 @@ fn fix() -> impl Strategy<Value = BRecord> {
     })
 }
 
-/// An I record and B records whose extensions it declares, some of them with
-/// a length that differs from the declaration.
+/// Extensions that `declaration` declares, some of them with a length that
+/// differs from it.
+fn extensions(declaration: Arc<ExtensionRecord>) -> impl Strategy<Value = Extensions> {
+    let last_entry = declaration.entries().last();
+    let length = last_entry.map_or(0, |entry| {
+        usize::from(entry.offset) + usize::from(entry.width)
+    });
+    let bytes = prop_oneof![
+        3 => proptest::string::string_regex(&format!("[ -}}]{{{length}}}")).unwrap(),
+        1 => proptest::string::string_regex("[ -}]{0,20}").unwrap(),
+    ];
+    let digits = proptest::string::string_regex(&format!("[0-9]{{{length}}}")).unwrap();
+    (bytes, digits).prop_map(move |(bytes, digits)| {
+        let bytes = with_digits(&declaration, bytes.into_bytes(), digits.as_bytes());
+        Extensions::new_lenient(declaration.clone(), bytes).unwrap()
+    })
+}
+
+/// An I record and B records whose extensions it declares.
 fn extended_fixes() -> impl Strategy<Value = Vec<Record>> {
     declaration().prop_flat_map(|declaration| {
-        let last_entry = declaration.entries().last();
-        let length = last_entry.map_or(0, |entry| {
-            usize::from(entry.offset) + usize::from(entry.width)
-        });
-        let bytes = prop_oneof![
-            3 => proptest::string::string_regex(&format!("[ -}}]{{{length}}}")).unwrap(),
-            1 => proptest::string::string_regex("[ -}]{0,20}").unwrap(),
-        ];
-        let digits = proptest::string::string_regex(&format!("[0-9]{{{length}}}")).unwrap();
-        let fixes = proptest::collection::vec((fix(), bytes, digits), 1..3);
+        let fixes = proptest::collection::vec((fix(), extensions(declaration.clone())), 1..3);
         fixes.prop_map(move |fixes| {
-            let mut records = vec![Record::I(declaration.clone())];
-            for (mut fix, bytes, digits) in fixes {
-                let bytes = with_digits(&declaration, bytes.into_bytes(), digits.as_bytes());
-                let extensions = Extensions::new_lenient(declaration.clone(), bytes);
-                fix.extensions = extensions.unwrap();
-                records.push(Record::B(fix));
-            }
-            records
+            let fixes = fixes
+                .into_iter()
+                .map(|(fix, extensions)| Record::B(BRecord { extensions, ..fix }));
+            iter::once(Record::I(declaration.clone()))
+                .chain(fixes)
+                .collect()
+        })
+    })
+}
+
+/// A J record and K records whose extensions it declares.
+fn extended_data() -> impl Strategy<Value = Vec<Record>> {
+    declaration().prop_flat_map(|declaration| {
+        let data = proptest::collection::vec((time(), extensions(declaration.clone())), 1..3);
+        data.prop_map(move |data| {
+            let data = data
+                .into_iter()
+                .map(|(time, extensions)| Record::K(KRecord { time, extensions }));
+            iter::once(Record::J(declaration.clone()))
+                .chain(data)
+                .collect()
         })
     })
 }
@@ -321,7 +343,8 @@ fn records() -> impl Strategy<Value = Vec<Record>> {
         record => vec![record],
     });
     let fixes = extended_fixes().prop_map(|fixes| [vec![dte()], fixes].concat());
-    prop_oneof![record, fixes]
+    let data = extended_data().prop_map(|data| [vec![dte()], data].concat());
+    prop_oneof![record, fixes, data]
 }
 
 /// Any coordinate up to `max_degrees`, favouring values just below a whole

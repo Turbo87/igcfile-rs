@@ -13,6 +13,7 @@ pub mod extension;
 pub mod f;
 pub mod g;
 pub mod h;
+pub mod k;
 pub mod l;
 
 pub use a::ARecord;
@@ -26,6 +27,7 @@ pub use extension::{
 pub use f::FRecord;
 pub use g::GRecord;
 pub use h::{AltitudeDatum, FlightDate, HRecord, HSource, HValue};
+pub use k::KRecord;
 pub use l::LRecord;
 
 /// A record of an IGC file, named by the letter that starts its line.
@@ -43,6 +45,7 @@ pub enum Record {
     I(Arc<ExtensionRecord>),
     /// The declaration of the extensions of the K records that follow.
     J(Arc<ExtensionRecord>),
+    K(KRecord),
     L(LRecord),
 }
 

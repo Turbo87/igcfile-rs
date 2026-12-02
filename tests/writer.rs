@@ -5,8 +5,8 @@ use bytes::Bytes;
 use igcfile::{
     ARecord, AltitudeDatum, BRecord, CRecord, DRecord, Date, ERecord, ExtensionEntry,
     ExtensionRecord, Extensions, FRecord, FlightDate, GRecord, HRecord, HSource, HValue,
-    InvalidRecord, LRecord, Record, TaskDeclaration, TaskPoint, Text, Time, Tlc, WriteError,
-    Writer, split_latitude, split_longitude,
+    InvalidRecord, KRecord, LRecord, Record, TaskDeclaration, TaskPoint, Text, Time, Tlc,
+    WriteError, Writer, split_latitude, split_longitude,
 };
 
 fn a_record(
@@ -478,6 +478,46 @@ fn rejects_b_record_extensions_that_the_last_i_record_doesnt_declare() {
     let error = writer.write(&extended_b_record(Extensions::default()));
     assert_matches!(error, Err(WriteError::Invalid(error)) if error == undeclared);
     assert_eq!(writer.into_inner(), b"I013638FXA\r\n");
+}
+
+fn k_record(time: Time, extensions: Extensions) -> Record {
+    Record::K(KRecord { time, extensions })
+}
+
+#[test]
+fn writes_k_record_extensions_after_the_time() {
+    let declaration = Arc::new(ExtensionRecord::contiguous([(Tlc::WDI, 3)]).unwrap());
+    let mut writer = Writer::new(Vec::new());
+    writer.write(&Record::J(declaration.clone())).unwrap();
+    let extensions = Extensions::new(declaration, &b"270"[..]).unwrap();
+    let time = Time::new(11, 1, 35).unwrap();
+    writer.write(&k_record(time, extensions)).unwrap();
+    assert_eq!(writer.into_inner(), b"J010810WDI\r\nK110135270\r\n");
+    assert_eq!(
+        write(&k_record(time, Extensions::default())),
+        b"K110135\r\n"
+    );
+}
+
+#[test]
+fn rejects_k_record_extensions_that_the_last_j_record_doesnt_declare() {
+    let declaration = Arc::new(ExtensionRecord::contiguous([(Tlc::WDI, 3)]).unwrap());
+    let extensions = Extensions::new(declaration.clone(), &b"270"[..]).unwrap();
+    let record = k_record(Time::new(11, 1, 35).unwrap(), extensions);
+    let undeclared = InvalidRecord::UndeclaredExtensions;
+    let mut writer = Writer::new(Vec::new());
+    writer.write(&Record::I(declaration)).unwrap();
+    let error = writer.write(&record);
+    assert_matches!(error, Err(WriteError::Invalid(error)) if error == undeclared);
+    assert_eq!(writer.into_inner(), b"I013638WDI\r\n");
+}
+
+#[test]
+fn rejects_k_records_with_a_fraction_of_a_second() {
+    let time = Time::new(11, 1, 35).unwrap().with_nanosecond(1).unwrap();
+    let fraction = InvalidRecord::FractionalSecond;
+    let rejected = rejection(&k_record(time, Extensions::default()));
+    assert_matches!(rejected, WriteError::Invalid(error) if error == fraction);
 }
 
 #[test]

@@ -4,9 +4,7 @@ use std::{io, iter};
 use bytes::Bytes;
 
 use super::{check_time, number, parse_time, write_time};
-use crate::{
-    ExtensionRecord, Extensions, InvalidRecord, LineErrorKind, Time, Tlc, Violation, WriteError,
-};
+use crate::{ExtensionRecord, Extensions, InvalidRecord, LineErrorKind, Time, Tlc, WriteError};
 
 /// The number of thousandths of a minute in a degree.
 const THOUSANDTHS_PER_DEGREE: u32 = 60_000;
@@ -83,11 +81,7 @@ impl BRecord {
         let record = fields.and_then(parse_fields);
         let mut record = record.ok_or(LineErrorKind::Malformed)?;
         let extensions = bytes.slice(FIXED_FIELDS_LENGTH..);
-        let extensions = Extensions::new_lenient(declaration.clone(), extensions);
-        record.extensions = extensions.map_err(|_| LineErrorKind::Malformed)?;
-        if !record.extensions.has_declared_length() && !allow_length_mismatch {
-            return Err(LineErrorKind::Policy(Violation::ExtensionLengthMismatch));
-        }
+        record.extensions = Extensions::parse(extensions, declaration, allow_length_mismatch)?;
         Ok(record)
     }
 

@@ -11,6 +11,8 @@ pub struct Writer<W> {
     inner: W,
     /// The declaration of the last I record written.
     fix_declaration: Arc<ExtensionRecord>,
+    /// The declaration of the last J record written.
+    data_declaration: Arc<ExtensionRecord>,
 }
 
 /// The error for a record that the writer didn't write.
@@ -75,8 +77,9 @@ pub enum InvalidRecord {
     #[error("the raw bytes of the record hold a byte below 0x20")]
     ControlBytes,
     /// Extensions whose declaration differs from that of the last I record
-    /// written, or from the empty one before the first I record.
-    #[error("the extensions don't follow the declaration of the last I record")]
+    /// written for a B record, or the last J record for a K record, or from
+    /// the empty one before the first of them.
+    #[error("the extensions don't follow the declaration of the last I or J record")]
     UndeclaredExtensions,
 }
 
@@ -85,6 +88,7 @@ impl<W: io::Write> Writer<W> {
         Writer {
             inner,
             fix_declaration: Arc::default(),
+            data_declaration: Arc::default(),
         }
     }
 
@@ -113,6 +117,13 @@ impl<W: io::Write> Writer<W> {
             Record::J(record) => {
                 self.inner.write_all(b"J")?;
                 record.write(&mut self.inner, FIRST_EXTENSION_BYTE_AFTER_TIME)?;
+                self.data_declaration = record.clone();
+            }
+            Record::K(record) => {
+                if *record.extensions.declaration() != self.data_declaration {
+                    return Err(InvalidRecord::UndeclaredExtensions.into());
+                }
+                record.write(&mut self.inner)?;
             }
             Record::L(record) => record.write(&mut self.inner)?,
         }

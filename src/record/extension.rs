@@ -201,6 +201,21 @@ impl ExtensionEntry {
 }
 
 impl Extensions {
+    /// The extensions of a B, K or N record read from `bytes`, which
+    /// `declaration` declares.
+    pub(crate) fn parse(
+        bytes: Bytes,
+        declaration: &Arc<ExtensionRecord>,
+        allow_length_mismatch: bool,
+    ) -> Result<Extensions, LineErrorKind> {
+        let extensions = Extensions::new_lenient(declaration.clone(), bytes);
+        let extensions = extensions.map_err(|_| LineErrorKind::Malformed)?;
+        if !extensions.has_declared_length() && !allow_length_mismatch {
+            return Err(LineErrorKind::Policy(Violation::ExtensionLengthMismatch));
+        }
+        Ok(extensions)
+    }
+
     /// Bytes as long as the declaration declares, with LAD, LOD and TDS values
     /// of digits.
     pub fn new(
