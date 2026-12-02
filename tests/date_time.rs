@@ -80,3 +80,11 @@ fn timestamps_debug_print_as_date_day_and_time_of_day() {
     );
     assert_eq!(debug(-1), "2024-06-24 (-1) 23:59:59.999999999");
 }
+
+#[test]
+fn times_debug_print_as_time_of_day() {
+    let time = Time::new(11, 1, 35).unwrap();
+    assert_eq!(format!("{time:?}"), "11:01:35");
+    let time = time.with_nanosecond(700_000_000).unwrap();
+    assert_eq!(format!("{time:?}"), "11:01:35.700000000");
+}

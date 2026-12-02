@@ -53,8 +53,9 @@ const fn is_leap_year(year: u16) -> bool {
 /// A time of day in UTC, with the fraction of a second in nanoseconds.
 ///
 /// The nanoseconds hold the decimal fraction of a TDS extension exactly, and
-/// are zero without one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// are zero without one. The `Debug` output shows the time of day, such as
+/// `11:01:35` or `11:01:35.700000000`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Time {
     hour: u8,
     minute: u8,
@@ -113,6 +114,22 @@ impl Time {
     }
 }
 
+impl fmt::Debug for Time {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Time {
+            hour,
+            minute,
+            second,
+            nanosecond,
+        } = self;
+        write!(f, "{hour:02}:{minute:02}:{second:02}")?;
+        match nanosecond {
+            0 => Ok(()),
+            nanosecond => write!(f, ".{nanosecond:09}"),
+        }
+    }
+}
+
 const NANOSECONDS_PER_SECOND: i64 = 1_000_000_000;
 pub(crate) const NANOSECONDS_PER_DAY: i64 = 24 * 60 * 60 * NANOSECONDS_PER_SECOND;
 
@@ -138,13 +155,15 @@ impl fmt::Debug for Timestamp {
         if days != 0 {
             write!(f, " ({days:+})")?;
         }
+        // The remainder is below a day, so each field fits its type.
         let time_of_day = self.nanoseconds.rem_euclid(NANOSECONDS_PER_DAY);
         let seconds = time_of_day / NANOSECONDS_PER_SECOND;
-        let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-        write!(f, " {hour:02}:{minute:02}:{second:02}")?;
-        match time_of_day % NANOSECONDS_PER_SECOND {
-            0 => Ok(()),
-            nanosecond => write!(f, ".{nanosecond:09}"),
-        }
+        let time = Time {
+            hour: (seconds / 3600) as u8,
+            minute: (seconds / 60 % 60) as u8,
+            second: (seconds % 60) as u8,
+            nanosecond: (time_of_day % NANOSECONDS_PER_SECOND) as u32,
+        };
+        write!(f, " {time:?}")
     }
 }
