@@ -2,7 +2,9 @@ use std::io;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use crate::{Date, InvalidRecord, Time};
+use bytes::Bytes;
+
+use crate::{Date, InvalidRecord, LineErrorKind, Time, WriteError};
 
 pub mod a;
 pub mod b;
@@ -15,6 +17,7 @@ pub mod g;
 pub mod h;
 pub mod k;
 pub mod l;
+pub mod n;
 
 pub use a::ARecord;
 pub use b::{BRecord, split_latitude, split_longitude};
@@ -29,6 +32,7 @@ pub use g::GRecord;
 pub use h::{AltitudeDatum, FlightDate, HRecord, HSource, HValue};
 pub use k::KRecord;
 pub use l::LRecord;
+pub use n::NRecord;
 
 /// A record of an IGC file, named by the letter that starts its line.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,6 +53,7 @@ pub enum Record {
     L(LRecord),
     /// The declaration of the extensions of the N records that follow.
     M(Arc<ExtensionRecord>),
+    N(NRecord),
 }
 
 /// The number that `digits` spell, or `None` unless they are all ASCII digits.
@@ -105,6 +110,33 @@ fn check_raw_bytes(bytes: &[u8]) -> Result<(), InvalidRecord> {
         return Err(InvalidRecord::ControlBytes);
     }
     Ok(())
+}
+
+/// The time and extensions of a K or N record, read from the bytes after the
+/// record letter with the extensions that `declaration` declares.
+fn parse_timed_extensions(
+    bytes: &Bytes,
+    declaration: &Arc<ExtensionRecord>,
+    allow_length_mismatch: bool,
+) -> Result<(Time, Extensions), LineErrorKind> {
+    let time = bytes.first_chunk().and_then(parse_time);
+    let time = time.ok_or(LineErrorKind::Malformed)?;
+    let extensions = bytes.slice(6..);
+    let extensions = Extensions::parse(extensions, declaration, allow_length_mismatch)?;
+    Ok((time, extensions))
+}
+
+/// Writes a K or N record with its record letter.
+fn write_timed_extensions(
+    out: &mut impl io::Write,
+    letter: u8,
+    time: Time,
+    extensions: &Extensions,
+) -> Result<(), WriteError> {
+    check_time(time)?;
+    out.write_all(&[letter])?;
+    write_time(out, time)?;
+    Ok(out.write_all(extensions.as_bytes())?)
 }
 
 /// Writes the `HHMMSS` field of the time, without its fraction of a second.

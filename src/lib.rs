@@ -20,8 +20,8 @@ pub use reader::{Line, LineError, LineErrorKind, Reader, Violation};
 pub use record::{
     ARecord, AltitudeDatum, BRecord, CRecord, DRecord, ERecord, ExtensionEntry, ExtensionRecord,
     Extensions, FRecord, FlightDate, GRecord, HRecord, HSource, HValue, InvalidExtensionRecord,
-    InvalidExtensions, KRecord, LRecord, Record, TaskDeclaration, TaskPoint, split_latitude,
-    split_longitude,
+    InvalidExtensions, KRecord, LRecord, NRecord, Record, TaskDeclaration, TaskPoint,
+    split_latitude, split_longitude,
 };
 pub use text::{InvalidText, Text};
 pub use tlc::{InvalidTlc, Tlc};

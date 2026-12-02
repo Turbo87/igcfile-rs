@@ -4,8 +4,8 @@ use bytes::Bytes;
 use igcfile::{
     ARecord, AltitudeDatum, BRecord, CRecord, DRecord, Date, ERecord, ExtensionEntry,
     ExtensionRecord, Extensions, FRecord, FlightDate, GRecord, HRecord, HSource, HValue, KRecord,
-    LRecord, Line, LineError, LineErrorKind, Policy, Reader, Record, TaskDeclaration, TaskPoint,
-    Text, Time, Timestamp, Tlc, Violation,
+    LRecord, Line, LineError, LineErrorKind, NRecord, Policy, Reader, Record, TaskDeclaration,
+    TaskPoint, Text, Time, Timestamp, Tlc, Violation,
 };
 
 type Item = Result<Line, LineError>;
@@ -1055,6 +1055,48 @@ fn k_record_extension_length_mismatches_violate_strict() {
         read(input.as_bytes(), Policy::lenient())[2],
         k_line(3, extensions)
     );
+}
+
+fn n_line(number: usize, extensions: Extensions) -> Item {
+    let time = Time::new(11, 1, 35).unwrap();
+    timed_line(number, Record::N(NRecord { time, extensions }), time)
+}
+
+#[test]
+fn reads_n_record_extensions_as_the_last_m_record_declares_them() {
+    let input = dated("N110135\r\nJ010810WDI\r\nM010810RPM\r\nN110135270\r\n");
+    let wind = declaration(&[(Tlc::WDI, 3)]);
+    let engine = declaration(&[(Tlc::new(*b"RPM"), 3)]);
+    let extensions = Extensions::new(engine.clone(), &b"270"[..]).unwrap();
+    let expected = [
+        dte_line(1),
+        n_line(2, Extensions::default()),
+        untimed_line(3, Record::J(wind)),
+        untimed_line(4, Record::M(engine)),
+        n_line(5, extensions),
+    ];
+    assert_eq!(read(input.as_bytes(), Policy::strict()), expected);
+}
+
+#[test]
+fn n_record_extension_length_mismatches_violate_strict() {
+    let input = dated("M010810RPM\r\nN11013527\r\n");
+    let mismatch = violation(3, Some(b'N'), Violation::ExtensionLengthMismatch);
+    assert_eq!(read(input.as_bytes(), Policy::strict())[2], mismatch);
+    let engine = declaration(&[(Tlc::new(*b"RPM"), 3)]);
+    let extensions = Extensions::new_lenient(engine, &b"27"[..]).unwrap();
+    assert_eq!(
+        read(input.as_bytes(), Policy::lenient())[2],
+        n_line(3, extensions)
+    );
+}
+
+#[test]
+fn n_records_without_a_time_are_malformed() {
+    let input = b"N\r\nN11013\r\nN246000\r\nN1101 5\r\n";
+    let expected = [1, 2, 3, 4].map(|number| malformed(number, b'N'));
+    assert_eq!(read(input, Policy::strict()), expected);
+    assert_eq!(read(input, Policy::lenient()), expected);
 }
 
 #[test]

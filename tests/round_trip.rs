@@ -5,7 +5,7 @@ use bytes::Bytes;
 use igcfile::{
     ARecord, AltitudeDatum, BRecord, CRecord, DRecord, Date, ERecord, ExtensionEntry,
     ExtensionRecord, Extensions, FRecord, FlightDate, GRecord, HRecord, HSource, HValue, KRecord,
-    LRecord, Policy, Reader, Record, TaskDeclaration, TaskPoint, Text, Time, Tlc, Writer,
+    LRecord, NRecord, Policy, Reader, Record, TaskDeclaration, TaskPoint, Text, Time, Tlc, Writer,
     split_latitude, split_longitude,
 };
 use proptest::prelude::*;
@@ -255,15 +255,18 @@ fn extended_fixes() -> impl Strategy<Value = Vec<Record>> {
     })
 }
 
-/// A J record and K records whose extensions it declares.
-fn extended_data() -> impl Strategy<Value = Vec<Record>> {
-    declaration().prop_flat_map(|declaration| {
+/// A J or M record and K or N records whose extensions it declares.
+fn extended_data(
+    declare: fn(Arc<ExtensionRecord>) -> Record,
+    record: fn(Time, Extensions) -> Record,
+) -> impl Strategy<Value = Vec<Record>> {
+    declaration().prop_flat_map(move |declaration| {
         let data = proptest::collection::vec((time(), extensions(declaration.clone())), 1..3);
         data.prop_map(move |data| {
             let data = data
                 .into_iter()
-                .map(|(time, extensions)| Record::K(KRecord { time, extensions }));
-            iter::once(Record::J(declaration.clone()))
+                .map(|(time, extensions)| record(time, extensions));
+            iter::once(declare(declaration.clone()))
                 .chain(data)
                 .collect()
         })
@@ -344,7 +347,15 @@ fn records() -> impl Strategy<Value = Vec<Record>> {
         record => vec![record],
     });
     let fixes = extended_fixes().prop_map(|fixes| [vec![dte()], fixes].concat());
-    let data = extended_data().prop_map(|data| [vec![dte()], data].concat());
+    let data = prop_oneof![
+        extended_data(Record::J, |time, extensions| {
+            Record::K(KRecord { time, extensions })
+        }),
+        extended_data(Record::M, |time, extensions| {
+            Record::N(NRecord { time, extensions })
+        }),
+    ];
+    let data = data.prop_map(|data| [vec![dte()], data].concat());
     prop_oneof![record, fixes, data]
 }
 

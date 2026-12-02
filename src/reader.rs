@@ -7,7 +7,7 @@ use crate::record::b::FIRST_EXTENSION_BYTE;
 use crate::record::extension::FIRST_EXTENSION_BYTE_AFTER_TIME;
 use crate::{
     ARecord, BRecord, CRecord, DRecord, ERecord, ExtensionRecord, FRecord, GRecord, HRecord,
-    HValue, KRecord, LRecord, Policy, Record, Timestamp,
+    HValue, KRecord, LRecord, NRecord, Policy, Record, Timestamp,
 };
 
 /// Reads the lines of a whole IGC file.
@@ -24,6 +24,8 @@ pub struct Reader {
     fix_declaration: Arc<ExtensionRecord>,
     /// The declaration of the last J record that wasn't a line error.
     data_declaration: Arc<ExtensionRecord>,
+    /// The declaration of the last M record that wasn't a line error.
+    more_data_declaration: Arc<ExtensionRecord>,
     /// Whether a B record without a line error came before.
     after_first_fix: bool,
     dating: Dating,
@@ -35,7 +37,7 @@ pub struct Line {
     /// The number of the line in the file, from 1.
     pub number: usize,
     pub record: Record,
-    /// The date and time of a B, E, F or K record. The time of a B record
+    /// The date and time of a B, E, F, K or N record. The time of a B record
     /// includes its TDS fraction.
     pub timestamp: Option<Timestamp>,
 }
@@ -112,6 +114,7 @@ impl Reader {
             policy,
             fix_declaration: Arc::default(),
             data_declaration: Arc::default(),
+            more_data_declaration: Arc::default(),
             after_first_fix: false,
             dating: Dating::default(),
         }
@@ -177,6 +180,11 @@ impl Reader {
                 let first_byte = FIRST_EXTENSION_BYTE_AFTER_TIME;
                 self.read_extension_record(&rest, first_byte).map(Record::M)
             }
+            b'N' => {
+                let declaration = &self.more_data_declaration;
+                let allow_mismatch = policy.allow_extension_length_mismatch;
+                NRecord::parse(&rest, declaration, allow_mismatch).map(Record::N)
+            }
             _ => Err(LineErrorKind::Malformed),
         }
     }
@@ -209,7 +217,8 @@ impl Reader {
             }
             Record::E(ERecord { time, .. })
             | Record::F(FRecord { time, .. })
-            | Record::K(KRecord { time, .. }) => {
+            | Record::K(KRecord { time, .. })
+            | Record::N(NRecord { time, .. }) => {
                 return self.dating.date(*time, policy).map(Some);
             }
             Record::H(HRecord {
@@ -218,13 +227,13 @@ impl Reader {
             }) => self.dating.set_date(flight_date.date)?,
             Record::I(declaration) => self.fix_declaration = declaration.clone(),
             Record::J(declaration) => self.data_declaration = declaration.clone(),
+            Record::M(declaration) => self.more_data_declaration = declaration.clone(),
             Record::A(_)
             | Record::C(_)
             | Record::D(_)
             | Record::G(_)
             | Record::H(_)
-            | Record::L(_)
-            | Record::M(_) => {}
+            | Record::L(_) => {}
         }
         Ok(None)
     }
