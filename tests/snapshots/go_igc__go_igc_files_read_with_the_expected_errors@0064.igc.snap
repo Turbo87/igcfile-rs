@@ -10,4 +10,3 @@ strict:
   B Policy(NonCrlfLineEnding): 1298 from line 17
   G Policy(NonCrlfLineEnding): 4 from line 1315
 lenient:
-  line 1 A Malformed

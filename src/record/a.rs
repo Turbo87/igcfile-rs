@@ -73,7 +73,9 @@ fn parse_fields(bytes: &Bytes) -> Option<ARecord> {
         Some((serial, number)) => (serial, Some(number)),
         None => (rest, None),
     };
-    if serial.is_empty() {
+    // An empty serial is nonstandard, but a flight number or extra data
+    // without one is too ambiguous to read.
+    if serial.is_empty() && (flight_number.is_some() || extra_data.is_some()) {
         return None;
     }
     Some(ARecord {

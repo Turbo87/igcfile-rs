@@ -252,6 +252,7 @@ fn nonstandard_a_record_serials_violate_strict() {
     assert_eq!(read_a("ALXNRECOVERY", Policy::strict()), [serial()]);
     assert_eq!(read_a("AXBA2199023255552", Policy::strict()), [serial()]);
     assert_eq!(read_a("ALXVEOX_FLIGHT:D", Policy::strict()), [serial()]);
+    assert_eq!(read_a("AXSR", Policy::strict()), [serial()]);
 }
 
 #[test]
@@ -295,6 +296,7 @@ fn lenient_reads_nonstandard_a_records_on_a_best_effort_basis() {
     assert_lenient("ALXVEOX_FLIGHT:D", b"LXV", "EOX_FLIGHT:D", None, None);
     assert_lenient("AXBA2199023255552", b"XBA", "2199023255552", None, None);
     assert_lenient("ACAM000TA", b"CAM", "000TA", None, None);
+    assert_lenient("AXSR", b"XSR", "", None, None);
     assert_lenient("AXCSAAA-", b"XCS", "AAA", None, Some(""));
     assert_lenient("AXCSAAA-FLIGHT_2", b"XCS", "AAA", None, Some("FLIGHT_2"));
     assert_lenient("AXCSAB-C D-X1", b"XCS", "AB", None, Some("C D-X1"));
@@ -313,8 +315,8 @@ fn lenient_keeps_bytes_outside_the_charset() {
 }
 
 #[test]
-fn a_records_without_a_manufacturer_code_and_serial_are_malformed() {
-    for input in ["A", "AXC", "AXCS", "AXCS-X", "Axcs123", "AXCSFLIGHT:1"] {
+fn malformed_a_records_are_malformed_in_both_presets() {
+    for input in ["A", "AXC", "AXCS-X", "Axcs123", "AXCSFLIGHT:1"] {
         for policy in [Policy::strict(), Policy::lenient()] {
             let lines = read(format!("{input}\r\n").as_bytes(), policy);
             assert_eq!(lines, [malformed(1, b'A')], "{input}");

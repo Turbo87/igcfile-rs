@@ -4,6 +4,5 @@ expression: report(&bytes)
 input_file: tests/go-igc/0021.igc
 ---
 strict:
-  A Malformed: 1 from line 1
+  A Policy(NonstandardARecordSerial): 1 from line 1
 lenient:
-  line 1 A Malformed
