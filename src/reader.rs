@@ -87,6 +87,8 @@ pub enum Violation {
     LRecordWithoutSource,
     #[error("the number of turnpoints of the C record is negative")]
     NegativeTurnpoints,
+    #[error("the minutes of the coordinate are 60.000")]
+    UncarriedMinutes,
     #[error("the DTE, TZN or FXA value doesn't parse")]
     UnparsableKnownHeader,
     #[error("the extensions aren't back to back from the first byte after the fixed fields")]
@@ -156,10 +158,9 @@ impl Reader {
             b'A' => self.read_a_record(&rest).map(Record::A),
             b'B' => {
                 let declaration = &self.fix_declaration;
-                let allow_mismatch = policy.allow_extension_length_mismatch;
-                BRecord::parse(&rest, declaration, allow_mismatch).map(Record::B)
+                BRecord::parse(&rest, declaration, policy.b_record()).map(Record::B)
             }
-            b'C' => CRecord::parse(&rest, policy.allow_negative_turnpoints).map(Record::C),
+            b'C' => CRecord::parse(&rest, policy.c_record()).map(Record::C),
             b'D' => DRecord::parse(&rest).map(Record::D),
             b'E' => ERecord::parse(&rest, policy.allow_nonstandard_codes).map(Record::E),
             b'F' => FRecord::parse(&rest).map(Record::F),

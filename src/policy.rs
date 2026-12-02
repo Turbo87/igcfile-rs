@@ -1,6 +1,8 @@
 use std::time::Duration;
 
 use crate::record::a::ARecordParsePolicy;
+use crate::record::b::BRecordParsePolicy;
+use crate::record::c::CRecordParsePolicy;
 use crate::record::extension::ExtensionRecordParsePolicy;
 use crate::record::h::HRecordParsePolicy;
 use crate::record::l::LRecordParsePolicy;
@@ -22,6 +24,7 @@ pub struct Policy {
     pub(crate) allow_nonstandard_h_record_source: bool,
     pub(crate) allow_l_record_without_source: bool,
     pub(crate) allow_negative_turnpoints: bool,
+    pub(crate) allow_uncarried_minutes: bool,
     pub(crate) allow_unparsable_known_headers: bool,
     pub(crate) allow_extension_gaps: bool,
     pub(crate) allow_duplicate_extension_codes: bool,
@@ -49,6 +52,7 @@ impl Policy {
             allow_nonstandard_h_record_source: false,
             allow_l_record_without_source: false,
             allow_negative_turnpoints: false,
+            allow_uncarried_minutes: false,
             allow_unparsable_known_headers: false,
             allow_extension_gaps: false,
             allow_duplicate_extension_codes: false,
@@ -75,6 +79,7 @@ impl Policy {
             allow_nonstandard_h_record_source: true,
             allow_l_record_without_source: true,
             allow_negative_turnpoints: true,
+            allow_uncarried_minutes: true,
             allow_unparsable_known_headers: true,
             allow_extension_gaps: true,
             allow_duplicate_extension_codes: true,
@@ -160,6 +165,15 @@ impl Policy {
         self
     }
 
+    /// A latitude or longitude of a B record or C record point with minutes
+    /// of `60.000`, such as `00660000E`, which recorders from several
+    /// manufacturers write when rounding doesn't carry into the degrees. The
+    /// reader reads it as the next whole degree.
+    pub const fn allow_uncarried_minutes(mut self, allow: bool) -> Policy {
+        self.allow_uncarried_minutes = allow;
+        self
+    }
+
     /// A DTE, TZN or FXA value that doesn't parse, which the reader then reads
     /// as [`HValue::Other`](crate::HValue::Other).
     pub const fn allow_unparsable_known_headers(mut self, allow: bool) -> Policy {
@@ -227,6 +241,18 @@ impl Policy {
             allow_flight_number: self.allow_a_record_flight_number,
             allow_nonstandard_serial: self.allow_nonstandard_a_record_serial,
             allow_nonstandard_extra_data: self.allow_nonstandard_a_record_extra_data,
+        }
+    }
+    pub(crate) const fn b_record(&self) -> BRecordParsePolicy {
+        BRecordParsePolicy {
+            allow_extension_length_mismatch: self.allow_extension_length_mismatch,
+            allow_uncarried_minutes: self.allow_uncarried_minutes,
+        }
+    }
+    pub(crate) const fn c_record(&self) -> CRecordParsePolicy {
+        CRecordParsePolicy {
+            allow_negative_turnpoints: self.allow_negative_turnpoints,
+            allow_uncarried_minutes: self.allow_uncarried_minutes,
         }
     }
     pub(crate) const fn h_record(&self) -> HRecordParsePolicy {

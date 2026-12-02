@@ -4,7 +4,9 @@ use std::{io, iter};
 use bytes::Bytes;
 
 use super::{check_time, number, parse_time, write_time};
-use crate::{ExtensionRecord, Extensions, InvalidRecord, LineErrorKind, Time, Tlc, WriteError};
+use crate::{
+    ExtensionRecord, Extensions, InvalidRecord, LineErrorKind, Time, Tlc, Violation, WriteError,
+};
 
 /// The number of thousandths of a minute in a degree.
 const THOUSANDTHS_PER_DEGREE: u32 = 60_000;
@@ -75,13 +77,17 @@ impl BRecord {
     pub(crate) fn parse(
         bytes: &Bytes,
         declaration: &Arc<ExtensionRecord>,
-        allow_length_mismatch: bool,
+        policy: BRecordParsePolicy,
     ) -> Result<Self, LineErrorKind> {
         let fields = bytes.get(..FIXED_FIELDS_LENGTH);
         let record = fields.and_then(parse_fields);
         let mut record = record.ok_or(LineErrorKind::Malformed)?;
+        if has_uncarried_minutes(&bytes[6..23]) && !policy.allow_uncarried_minutes {
+            return Err(LineErrorKind::Policy(Violation::UncarriedMinutes));
+        }
         let extensions = bytes.slice(FIXED_FIELDS_LENGTH..);
-        record.extensions = Extensions::parse(extensions, declaration, allow_length_mismatch)?;
+        let allow_mismatch = policy.allow_extension_length_mismatch;
+        record.extensions = Extensions::parse(extensions, declaration, allow_mismatch)?;
         Ok(record)
     }
 
@@ -99,6 +105,13 @@ impl BRecord {
         write!(out, "{validity}{pressure:05}{gnss:05}")?;
         Ok(out.write_all(self.extensions.as_bytes())?)
     }
+}
+
+/// The deviations from the specification that [`BRecord::parse()`] accepts.
+#[derive(Debug, Clone, Copy)]
+pub struct BRecordParsePolicy {
+    pub allow_extension_length_mismatch: bool,
+    pub allow_uncarried_minutes: bool,
 }
 
 /// The latitude without the digits after the thousandths of a minute and those
@@ -178,10 +191,18 @@ fn parse_fields(bytes: &[u8]) -> Option<BRecord> {
 /// The length of a `DDMMmmmNDDDMMmmmE` field.
 pub(super) const POSITION_LENGTH: usize = 17;
 
-/// The latitude and longitude of a `DDMMmmmNDDDMMmmmE` field.
+/// The latitude and longitude of a `DDMMmmmNDDDMMmmmE` field, where minutes of
+/// `60000` count as the next whole degree.
 pub(super) fn parse_position(field: &[u8; POSITION_LENGTH]) -> Option<(f64, f64)> {
     let latitude = coordinate(&field[..8], b"NS", 90)?;
     Some((latitude, coordinate(&field[8..], b"EW", 180)?))
+}
+
+/// Whether the latitude or longitude of a `DDMMmmmNDDDMMmmmE` field has minutes
+/// of `60000`, which some recorders write when rounding doesn't carry into the
+/// degrees.
+pub(super) fn has_uncarried_minutes(field: &[u8]) -> bool {
+    field[2..7] == *b"60000" || field[11..16] == *b"60000"
 }
 
 /// A latitude and longitude checked for writing as a `DDMMmmmNDDDMMmmmE`
@@ -211,11 +232,12 @@ impl Position {
 
 /// The degrees of a `DDMMmmm` or `DDDMMmmm` field and its hemisphere letter,
 /// negative for the second of `hemispheres`, unless they exceed `max_degrees`.
+/// Minutes of `60000` count as the next whole degree.
 fn coordinate(field: &[u8], hemispheres: &[u8; 2], max_degrees: u32) -> Option<f64> {
     let (hemisphere, digits) = field.split_last()?;
     let (degrees, minutes) = digits.split_at(digits.len() - 5);
     let minutes: u32 = number(minutes)?;
-    if minutes >= THOUSANDTHS_PER_DEGREE {
+    if minutes > THOUSANDTHS_PER_DEGREE {
         return None;
     }
     let thousandths = number::<u32>(degrees)? * THOUSANDTHS_PER_DEGREE + minutes;

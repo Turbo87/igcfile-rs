@@ -5,6 +5,5 @@ input_file: tests/go-igc/0101.igc
 ---
 strict:
   A Policy(NonstandardARecordSerial): 1 from line 1
-  B Malformed: 1 from line 172
+  B Policy(UncarriedMinutes): 1 from line 172
 lenient:
-  line 172 B Malformed

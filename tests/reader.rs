@@ -479,6 +479,20 @@ fn negative_turnpoint_counts_violate_strict() {
 }
 
 #[test]
+fn c_records_with_uncarried_minutes_violate_strict() {
+    let input = b"C5260000N00659999ETP1\r\nC5159999N00060000WTP2\r\n";
+    let uncarried = |number| violation(number, Some(b'C'), Violation::UncarriedMinutes);
+    assert_eq!(read(input, Policy::strict()), [uncarried(1), uncarried(2)]);
+    let longitude = (6.0 * 60_000.0 + 59_999.0) / 60_000.0;
+    let latitude = (51.0 * 60_000.0 + 59_999.0) / 60_000.0;
+    let expected = [
+        c_line(1, task_point(53.0, longitude, "TP1")),
+        c_line(2, task_point(latitude, -1.0, "TP2")),
+    ];
+    assert_eq!(read(input, Policy::lenient()), expected);
+}
+
+#[test]
 fn malformed_c_records_are_malformed_in_both_presets() {
     let lines = [
         "C",
@@ -493,6 +507,8 @@ fn malformed_c_records_are_malformed_in_both_presets() {
         "C5206343N00006198X",
         "C9100000N00006198W",
         "C5206343N18000001W",
+        "C5260001N00006198W",
+        "C9060000N00006198W",
     ];
     for line in lines {
         let input = format!("{line}\r\n");
@@ -730,9 +746,11 @@ fn b_records_with_invalid_values_are_malformed() {
         "B1160005206343N00006198WA0058700558",
         "B1101605206343N00006198WA0058700558",
         "B1101359000001N00006198WA0058700558",
-        "B1101355260000N00006198WA0058700558",
+        "B1101355260001N00006198WA0058700558",
+        "B1101359060000N00006198WA0058700558",
         "B1101355206343N18000001WA0058700558",
-        "B1101355206343N00060000WA0058700558",
+        "B1101355206343N00060001WA0058700558",
+        "B1101355206343N18060000WA0058700558",
         "B1101355206343X00006198WA0058700558",
         "B1101355206343N00006198XA0058700558",
         "B1101355206343N00006198WX0058700558",
@@ -742,6 +760,34 @@ fn b_records_with_invalid_values_are_malformed() {
         let lines = read(format!("{line}\r\n").as_bytes(), Policy::lenient());
         assert_eq!(lines, [malformed(1, b'B')], "{line}");
     }
+}
+
+#[test]
+fn b_records_with_uncarried_minutes_violate_strict() {
+    let input = dated(concat!(
+        "B1101355260000N00659999EA0058700558\r\n",
+        "B1101365159999N00060000WA0058700558\r\n",
+        "B1101378960000S17960000EA0058700558\r\n",
+    ));
+    let uncarried = |number| violation(number, Some(b'B'), Violation::UncarriedMinutes);
+    let expected = [dte_line(1), uncarried(2), uncarried(3), uncarried(4)];
+    assert_eq!(read(input.as_bytes(), Policy::strict()), expected);
+    let fix = |second, latitude, longitude| BRecord {
+        time: Time::new(11, 1, second).unwrap(),
+        latitude,
+        longitude,
+        valid: true,
+        pressure_altitude: 587,
+        gnss_altitude: 558,
+        extensions: Extensions::default(),
+    };
+    let expected = [
+        dte_line(1),
+        b_line(2, fix(35, 53.0, (6.0 * 60_000.0 + 59_999.0) / 60_000.0)),
+        b_line(3, fix(36, (51.0 * 60_000.0 + 59_999.0) / 60_000.0, -1.0)),
+        b_line(4, fix(37, -90.0, 180.0)),
+    ];
+    assert_eq!(read(input.as_bytes(), Policy::lenient()), expected);
 }
 
 #[test]
