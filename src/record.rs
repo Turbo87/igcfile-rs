@@ -25,7 +25,10 @@ pub use c::{CRecord, TaskDeclaration, TaskPoint};
 pub use d::DRecord;
 pub use e::ERecord;
 pub use extension::{
-    ExtensionEntry, ExtensionRecord, Extensions, InvalidExtensionRecord, InvalidExtensions,
+    EngineNoiseLevel, ExtensionEntry, ExtensionRecord, ExtensionValue, Extensions, FixAccuracy,
+    GroundSpeed, InvalidExtensionRecord, InvalidExtensionValue, InvalidExtensions,
+    OutsideAirTemperature, TotalEnergyVario, TrueAirspeed, TrueTrack, VerticalAcceleration,
+    WindDirection, WindSpeed,
 };
 pub use f::FRecord;
 pub use g::GRecord;

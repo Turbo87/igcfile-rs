@@ -9,6 +9,14 @@ use bytes::Bytes;
 use super::number;
 use crate::{LineErrorKind, Tlc, Violation};
 
+mod value;
+
+pub use value::{
+    EngineNoiseLevel, ExtensionValue, FixAccuracy, GroundSpeed, InvalidExtensionValue,
+    OutsideAirTemperature, TotalEnergyVario, TrueAirspeed, TrueTrack, VerticalAcceleration,
+    WindDirection, WindSpeed,
+};
+
 /// The most entries that the 2-digit count field of an I, J or M record holds.
 const MAX_ENTRIES: usize = 99;
 
@@ -265,6 +273,11 @@ impl Extensions {
         values
             .find(|&(entry_code, _)| entry_code == code)
             .map(|(_, bytes)| bytes)
+    }
+
+    /// The value of the first extension with the code of `T`.
+    pub fn get<T: ExtensionValue>(&self) -> Option<T::Value> {
+        T::decode(self.get_bytes(T::CODE)?)
     }
 
     /// The codes and bytes of the extensions in declaration order.
