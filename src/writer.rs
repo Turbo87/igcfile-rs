@@ -33,18 +33,28 @@ pub enum InvalidRecord {
     /// A friendly name with a `:`, which would end it early on reading.
     #[error("the friendly name of the H record holds a `:`")]
     FriendlyNameWithColon,
+    /// A declaration date outside 1993 to 2092, which a two-digit year can't
+    /// hold.
+    #[error("the declaration date isn't between 1993 and 2092")]
+    DeclarationDateYear,
     /// A flight date outside 1993 to 2092, which a two-digit year can't hold.
     #[error("the flight date isn't between 1993 and 2092")]
     FlightDateYear,
     /// A flight number above 99, which two digits can't hold.
     #[error("the flight number is above 99")]
     FlightNumber,
+    /// A task number above 9999, which 4 digits can't hold.
+    #[error("the task number is above 9999")]
+    TaskNumber,
+    /// A number of turnpoints above 99, which 2 digits can't hold.
+    #[error("the number of turnpoints is above 99")]
+    Turnpoints,
     /// A time zone offset that isn't a multiple of 15 minutes, which the
     /// reader rejects.
     #[error("the time zone offset isn't a multiple of 15 minutes")]
     TimeZoneOffset,
-    /// A time with a fraction of a second, which the time field of a B, E or
-    /// F record can't hold.
+    /// A time with a fraction of a second, which the time field of a B, C, E
+    /// or F record can't hold.
     #[error("the time of the record has a fraction of a second")]
     FractionalSecond,
     /// A latitude that isn't finite or is beyond 90 degrees.
@@ -85,6 +95,7 @@ impl<W: io::Write> Writer<W> {
                 }
                 record.write(&mut self.inner)?;
             }
+            Record::C(record) => record.write(&mut self.inner)?,
             Record::E(record) => record.write(&mut self.inner)?,
             Record::F(record) => record.write(&mut self.inner)?,
             Record::H(record) => record.write(&mut self.inner)?,

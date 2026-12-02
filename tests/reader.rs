@@ -2,9 +2,10 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use igcfile::{
-    ARecord, AltitudeDatum, BRecord, Date, ERecord, ExtensionEntry, ExtensionRecord, Extensions,
-    FRecord, FlightDate, HRecord, HSource, HValue, LRecord, Line, LineError, LineErrorKind, Policy,
-    Reader, Record, Text, Time, Timestamp, Tlc, Violation,
+    ARecord, AltitudeDatum, BRecord, CRecord, Date, ERecord, ExtensionEntry, ExtensionRecord,
+    Extensions, FRecord, FlightDate, HRecord, HSource, HValue, LRecord, Line, LineError,
+    LineErrorKind, Policy, Reader, Record, TaskDeclaration, TaskPoint, Text, Time, Timestamp, Tlc,
+    Violation,
 };
 
 type Item = Result<Line, LineError>;
@@ -412,6 +413,73 @@ fn f_records_without_a_time_are_malformed() {
     let expected = [1, 2, 3, 4].map(|number| malformed(number, b'F'));
     assert_eq!(read(input, Policy::strict()), expected);
     assert_eq!(read(input, Policy::lenient()), expected);
+}
+
+fn c_line(number: usize, record: CRecord) -> Item {
+    untimed_line(number, Record::C(record))
+}
+
+fn declaration_record(flight_date: Option<Date>, text: &'static str) -> CRecord {
+    CRecord::Declaration(TaskDeclaration {
+        date: Date::new(2026, 1, 10).unwrap(),
+        time: Time::new(1, 41, 9).unwrap(),
+        flight_date,
+        task_number: 7,
+        turnpoints: 1,
+        text: Text::from_static(text),
+    })
+}
+
+fn task_point(latitude: f64, longitude: f64, name: &'static str) -> CRecord {
+    let name = Text::from_static(name);
+    CRecord::Point(TaskPoint {
+        latitude,
+        longitude,
+        name,
+    })
+}
+
+#[test]
+fn reads_c_records() {
+    let input = concat!(
+        "C100126014109100126000701Task 1\r\n",
+        "C100126014109000000000701\r\n",
+        "C5206343N00006198WTakeoff \r\n",
+        "C3330000S18000000E\r\n",
+    );
+    let flight_date = Date::new(2026, 1, 10).ok();
+    let expected = [
+        c_line(1, declaration_record(flight_date, "Task 1")),
+        c_line(2, declaration_record(None, "")),
+        c_line(3, task_point(52.105_716_666_666_666, -0.1033, "Takeoff ")),
+        c_line(4, task_point(-33.5, 180.0, "")),
+    ];
+    assert_eq!(read(input.as_bytes(), Policy::strict()), expected);
+    assert_eq!(read(input.as_bytes(), Policy::lenient()), expected);
+}
+
+#[test]
+fn malformed_c_records_are_malformed_in_both_presets() {
+    let lines = [
+        "C",
+        "C10012601410910012600070",
+        "C1001260141091001260007-2",
+        "C320126014109100126000701",
+        "C100126244109100126000701",
+        "C100126014109320126000701",
+        "C10012601410910012600 701",
+        "C5206343N00006198",
+        "C5206343N00006198X",
+        "C9100000N00006198W",
+        "C5206343N18000001W",
+    ];
+    for line in lines {
+        let input = format!("{line}\r\n");
+        for policy in [Policy::strict(), Policy::lenient()] {
+            let lines = read(input.as_bytes(), policy);
+            assert_eq!(lines, [malformed(1, b'C')], "{line}");
+        }
+    }
 }
 
 #[test]

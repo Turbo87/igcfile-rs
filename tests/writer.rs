@@ -3,9 +3,10 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use igcfile::{
-    ARecord, AltitudeDatum, BRecord, Date, ERecord, ExtensionEntry, ExtensionRecord, Extensions,
-    FRecord, FlightDate, HRecord, HSource, HValue, InvalidRecord, LRecord, Record, Text, Time, Tlc,
-    WriteError, Writer, split_latitude, split_longitude,
+    ARecord, AltitudeDatum, BRecord, CRecord, Date, ERecord, ExtensionEntry, ExtensionRecord,
+    Extensions, FRecord, FlightDate, HRecord, HSource, HValue, InvalidRecord, LRecord, Record,
+    TaskDeclaration, TaskPoint, Text, Time, Tlc, WriteError, Writer, split_latitude,
+    split_longitude,
 };
 
 fn a_record(
@@ -101,6 +102,96 @@ fn rejects_f_records_with_control_bytes() {
         let record = f_record(time, satellites);
         assert_matches!(rejection(&record), WriteError::Invalid(error) if error == control);
     }
+}
+
+fn declaration_record() -> TaskDeclaration {
+    TaskDeclaration {
+        date: Date::new(2026, 1, 10).unwrap(),
+        time: Time::new(1, 41, 9).unwrap(),
+        flight_date: None,
+        task_number: 7,
+        turnpoints: 1,
+        text: Text::from_static("Task 1"),
+    }
+}
+
+#[test]
+fn writes_c_records_with_crlf() {
+    let declaration = CRecord::Declaration(declaration_record());
+    assert_eq!(
+        write(&Record::C(declaration)),
+        b"C100126014109000000000701Task 1\r\n"
+    );
+    let flight_date = Date::new(2026, 1, 11).ok();
+    let declaration = CRecord::Declaration(TaskDeclaration {
+        flight_date,
+        ..declaration_record()
+    });
+    let line = b"C100126014109110126000701Task 1\r\n";
+    assert_eq!(write(&Record::C(declaration)), line);
+    let point = CRecord::Point(TaskPoint {
+        latitude: -33.5,
+        longitude: -0.1033,
+        name: Text::from_static("Start"),
+    });
+    assert_eq!(write(&Record::C(point)), b"C3330000S00006198WStart\r\n");
+}
+
+#[test]
+fn rejects_c_records_that_the_line_cant_hold() {
+    let cases = [
+        (
+            TaskDeclaration {
+                date: Date::new(2093, 1, 1).unwrap(),
+                ..declaration_record()
+            },
+            InvalidRecord::DeclarationDateYear,
+        ),
+        (
+            TaskDeclaration {
+                flight_date: Date::new(1992, 12, 31).ok(),
+                ..declaration_record()
+            },
+            InvalidRecord::FlightDateYear,
+        ),
+        (
+            TaskDeclaration {
+                time: Time::new(1, 41, 9).unwrap().with_nanosecond(1).unwrap(),
+                ..declaration_record()
+            },
+            InvalidRecord::FractionalSecond,
+        ),
+        (
+            TaskDeclaration {
+                task_number: 10_000,
+                ..declaration_record()
+            },
+            InvalidRecord::TaskNumber,
+        ),
+        (
+            TaskDeclaration {
+                turnpoints: 100,
+                ..declaration_record()
+            },
+            InvalidRecord::Turnpoints,
+        ),
+    ];
+    for (declaration, expected) in cases {
+        let record = Record::C(CRecord::Declaration(declaration));
+        assert_matches!(rejection(&record), WriteError::Invalid(error) if error == expected);
+    }
+    let point = |latitude, longitude| {
+        let name = Text::from_static("Start");
+        Record::C(CRecord::Point(TaskPoint {
+            latitude,
+            longitude,
+            name,
+        }))
+    };
+    let latitude = InvalidRecord::Latitude;
+    assert_matches!(rejection(&point(f64::NAN, 0.0)), WriteError::Invalid(error) if error == latitude);
+    let longitude = InvalidRecord::Longitude;
+    assert_matches!(rejection(&point(0.0, 180.1)), WriteError::Invalid(error) if error == longitude);
 }
 
 #[test]

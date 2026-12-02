@@ -5,8 +5,8 @@ use bytes::Bytes;
 use crate::dating::Dating;
 use crate::record::b::FIRST_EXTENSION_BYTE;
 use crate::{
-    ARecord, BRecord, ERecord, ExtensionRecord, FRecord, HRecord, HValue, LRecord, Policy, Record,
-    Timestamp,
+    ARecord, BRecord, CRecord, ERecord, ExtensionRecord, FRecord, HRecord, HValue, LRecord, Policy,
+    Record, Timestamp,
 };
 
 /// Reads the lines of a whole IGC file.
@@ -148,6 +148,7 @@ impl Reader {
                 let allow_mismatch = policy.allow_extension_length_mismatch;
                 BRecord::parse(&rest, declaration, allow_mismatch).map(Record::B)
             }
+            b'C' => CRecord::parse(&rest).map(Record::C),
             b'E' => ERecord::parse(&rest, policy.allow_nonstandard_codes).map(Record::E),
             b'F' => FRecord::parse(&rest).map(Record::F),
             b'H' => HRecord::parse(&rest, policy.h_record()).map(Record::H),
@@ -183,7 +184,7 @@ impl Reader {
                 ..
             }) => self.dating.set_date(flight_date.date)?,
             Record::I(declaration) => self.fix_declaration = declaration.clone(),
-            Record::A(_) | Record::H(_) | Record::L(_) => {}
+            Record::A(_) | Record::C(_) | Record::H(_) | Record::L(_) => {}
         }
         Ok(None)
     }

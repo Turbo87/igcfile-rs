@@ -2,12 +2,8 @@ use std::io;
 
 use bytes::Bytes;
 
-use super::number;
+use super::{has_two_digit_year, number, parse_date, write_date};
 use crate::{Date, InvalidRecord, LineErrorKind, Text, Tlc, Violation, WriteError};
-
-/// The first year that a two-digit DTE year stands for, which reads `93` as
-/// 1993 and `92` as 2092. The first IGC specification dates from 1993.
-const FIRST_YEAR: u16 = 1993;
 
 /// The H record, which holds one header value of the flight.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -280,10 +276,7 @@ impl FlightDate {
             (date, [b',', digits @ ..]) if digits.len() <= 2 => (date, Some(number(digits)?)),
             _ => return None,
         };
-        let [day, month, year] = [&date[..2], &date[2..4], &date[4..]].map(number::<u8>);
-        let year = u16::from(year?);
-        let century = if year >= FIRST_YEAR % 100 { 1900 } else { 2000 };
-        let date = Date::new(century + year, month?, day?).ok()?;
+        let date = parse_date(date.try_into().ok()?)?;
         Some(FlightDate {
             date,
             flight_number,
@@ -291,7 +284,7 @@ impl FlightDate {
     }
 
     fn check(&self) -> Result<(), InvalidRecord> {
-        if !(FIRST_YEAR..FIRST_YEAR + 100).contains(&self.date.year()) {
+        if !has_two_digit_year(self.date) {
             return Err(InvalidRecord::FlightDateYear);
         }
         if self.flight_number.is_some_and(|number| number > 99) {
@@ -301,9 +294,7 @@ impl FlightDate {
     }
 
     fn write(&self, out: &mut impl io::Write) -> io::Result<()> {
-        let date = self.date;
-        let year = date.year() % 100;
-        write!(out, "{:02}{:02}{year:02}", date.day(), date.month())?;
+        write_date(out, self.date)?;
         match self.flight_number {
             Some(number) => write!(out, ",{number:02}"),
             None => Ok(()),

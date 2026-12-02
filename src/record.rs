@@ -2,10 +2,11 @@ use std::io;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use crate::{InvalidRecord, Time};
+use crate::{Date, InvalidRecord, Time};
 
 pub mod a;
 pub mod b;
+pub mod c;
 pub mod e;
 pub mod extension;
 pub mod f;
@@ -14,6 +15,7 @@ pub mod l;
 
 pub use a::ARecord;
 pub use b::{BRecord, split_latitude, split_longitude};
+pub use c::{CRecord, TaskDeclaration, TaskPoint};
 pub use e::ERecord;
 pub use extension::{
     ExtensionEntry, ExtensionRecord, Extensions, InvalidExtensionRecord, InvalidExtensions,
@@ -27,6 +29,7 @@ pub use l::LRecord;
 pub enum Record {
     A(ARecord),
     B(BRecord),
+    C(CRecord),
     E(ERecord),
     F(FRecord),
     H(HRecord),
@@ -41,6 +44,30 @@ pub fn number<T: FromStr>(digits: &[u8]) -> Option<T> {
         return None;
     }
     str::from_utf8(digits).ok()?.parse().ok()
+}
+
+/// The first year that a two-digit year stands for, which reads `93` as 1993
+/// and `92` as 2092. The first IGC specification dates from 1993.
+const FIRST_YEAR: u16 = 1993;
+
+/// The date of a `DDMMYY` field.
+fn parse_date(field: &[u8; 6]) -> Option<Date> {
+    let [day, month, year] = [&field[..2], &field[2..4], &field[4..]].map(number::<u8>);
+    let year = u16::from(year?);
+    let century = if year >= FIRST_YEAR % 100 { 1900 } else { 2000 };
+    Date::new(century + year, month?, day?).ok()
+}
+
+/// Whether a `DDMMYY` field can hold the year of the date.
+fn has_two_digit_year(date: Date) -> bool {
+    (FIRST_YEAR..FIRST_YEAR + 100).contains(&date.year())
+}
+
+/// Writes the `DDMMYY` field of a date for which [`has_two_digit_year()`]
+/// holds.
+fn write_date(out: &mut impl io::Write, date: Date) -> io::Result<()> {
+    let year = date.year() % 100;
+    write!(out, "{:02}{:02}{year:02}", date.day(), date.month())
 }
 
 /// The time of an `HHMMSS` field.

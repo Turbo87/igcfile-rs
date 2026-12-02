@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use igcfile::{
-    ARecord, AltitudeDatum, BRecord, Date, ERecord, ExtensionEntry, ExtensionRecord, Extensions,
-    FRecord, FlightDate, HRecord, HSource, HValue, LRecord, Policy, Reader, Record, Text, Time,
-    Tlc, Writer, split_latitude, split_longitude,
+    ARecord, AltitudeDatum, BRecord, CRecord, Date, ERecord, ExtensionEntry, ExtensionRecord,
+    Extensions, FRecord, FlightDate, HRecord, HSource, HValue, LRecord, Policy, Reader, Record,
+    TaskDeclaration, TaskPoint, Text, Time, Tlc, Writer, split_latitude, split_longitude,
 };
 use proptest::prelude::*;
 
@@ -119,6 +119,43 @@ fn h_record() -> impl Strategy<Value = Record> {
 fn time() -> impl Strategy<Value = Time> {
     let time = (0u8..24, 0u8..60, 0u8..60);
     time.prop_map(|(hour, minute, second)| Time::new(hour, minute, second).unwrap())
+}
+
+/// A date that a two-digit year can hold.
+fn two_digit_year_date() -> impl Strategy<Value = Date> {
+    (1993u16..2093, 1u8..=12, 1u8..=28)
+        .prop_map(|(year, month, day)| Date::new(year, month, day).unwrap())
+}
+
+fn c_record() -> impl Strategy<Value = Record> {
+    let flight_date = proptest::option::of(two_digit_year_date());
+    let declaration = (
+        two_digit_year_date(),
+        time(),
+        flight_date,
+        0u16..10_000,
+        0u8..100,
+    );
+    let declaration = (declaration, text("[ -}]{0,40}")).prop_map(|(fields, text)| {
+        let (date, time, flight_date, task_number, turnpoints) = fields;
+        CRecord::Declaration(TaskDeclaration {
+            date,
+            time,
+            flight_date,
+            task_number,
+            turnpoints,
+            text,
+        })
+    });
+    let point = (coordinate(90), coordinate(180), text("[ -}]{0,40}"));
+    let point = point.prop_map(|(latitude, longitude, name)| {
+        CRecord::Point(TaskPoint {
+            latitude,
+            longitude,
+            name,
+        })
+    });
+    prop_oneof![declaration, point].prop_map(Record::C)
 }
 
 fn e_record() -> impl Strategy<Value = Record> {
@@ -239,6 +276,7 @@ fn record() -> impl Strategy<Value = Record> {
     prop_oneof![
         a_record(),
         b_record,
+        c_record(),
         e_record(),
         f_record(),
         h_record(),

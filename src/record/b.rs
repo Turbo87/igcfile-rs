@@ -93,17 +93,13 @@ impl BRecord {
 
     pub(crate) fn write(&self, out: &mut impl io::Write) -> Result<(), WriteError> {
         check_time(self.time)?;
-        let latitude = thousandths_of_minute(self.latitude, 90);
-        let latitude = latitude.ok_or(InvalidRecord::Latitude)?;
-        let longitude = thousandths_of_minute(self.longitude, 180);
-        let longitude = longitude.ok_or(InvalidRecord::Longitude)?;
+        let position = Position::check(self.latitude, self.longitude)?;
         if self.pressure_altitude < MIN_ALTITUDE || self.gnss_altitude < MIN_ALTITUDE {
             return Err(InvalidRecord::Altitude.into());
         }
         out.write_all(b"B")?;
         write_time(out, self.time)?;
-        write_coordinate(out, latitude, 2, hemisphere(self.latitude, b"NS"))?;
-        write_coordinate(out, longitude, 3, hemisphere(self.longitude, b"EW"))?;
+        position.write(out)?;
         let validity = if self.valid { 'A' } else { 'V' };
         let (pressure, gnss) = (self.pressure_altitude, self.gnss_altitude);
         write!(out, "{validity}{pressure:05}{gnss:05}")?;
@@ -168,6 +164,7 @@ fn with_digits(degrees: f64, digits: Option<&[u8]>) -> f64 {
 fn parse_fields(bytes: &[u8]) -> Option<BRecord> {
     let fields: &[u8; FIXED_FIELDS_LENGTH] = bytes.try_into().ok()?;
     let time = parse_time(fields.first_chunk()?)?;
+    let (latitude, longitude) = parse_position(fields[6..23].try_into().ok()?)?;
     let valid = match fields[23] {
         b'A' => true,
         b'V' => false,
@@ -175,13 +172,47 @@ fn parse_fields(bytes: &[u8]) -> Option<BRecord> {
     };
     Some(BRecord {
         time,
-        latitude: coordinate(&fields[6..14], b"NS", 90)?,
-        longitude: coordinate(&fields[14..23], b"EW", 180)?,
+        latitude,
+        longitude,
         valid,
         pressure_altitude: altitude(&fields[24..29])?,
         gnss_altitude: altitude(&fields[29..])?,
         extensions: Extensions::default(),
     })
+}
+
+/// The length of a `DDMMmmmNDDDMMmmmE` field.
+pub(super) const POSITION_LENGTH: usize = 17;
+
+/// The latitude and longitude of a `DDMMmmmNDDDMMmmmE` field.
+pub(super) fn parse_position(field: &[u8; POSITION_LENGTH]) -> Option<(f64, f64)> {
+    let latitude = coordinate(&field[..8], b"NS", 90)?;
+    Some((latitude, coordinate(&field[8..], b"EW", 180)?))
+}
+
+/// A latitude and longitude checked for writing as a `DDMMmmmNDDDMMmmmE`
+/// field, in thousandths of a minute with their hemisphere letters.
+pub(super) struct Position {
+    latitude: (u32, u8),
+    longitude: (u32, u8),
+}
+
+impl Position {
+    pub(super) fn check(latitude: f64, longitude: f64) -> Result<Position, InvalidRecord> {
+        let thousandths = thousandths_of_minute(latitude, 90).ok_or(InvalidRecord::Latitude)?;
+        let latitude = (thousandths, hemisphere(latitude, b"NS"));
+        let thousandths = thousandths_of_minute(longitude, 180).ok_or(InvalidRecord::Longitude)?;
+        let longitude = (thousandths, hemisphere(longitude, b"EW"));
+        Ok(Position {
+            latitude,
+            longitude,
+        })
+    }
+
+    pub(super) fn write(&self, out: &mut impl io::Write) -> io::Result<()> {
+        write_coordinate(out, self.latitude, 2)?;
+        write_coordinate(out, self.longitude, 3)
+    }
 }
 
 /// The degrees of a `DDMMmmm` or `DDDMMmmm` field and its hemisphere letter,
@@ -236,9 +267,8 @@ fn hemisphere(degrees: f64, hemispheres: &[u8; 2]) -> u8 {
 
 fn write_coordinate(
     out: &mut impl io::Write,
-    thousandths: u32,
+    (thousandths, hemisphere): (u32, u8),
     degree_digits: usize,
-    hemisphere: u8,
 ) -> io::Result<()> {
     let degrees = thousandths / THOUSANDTHS_PER_DEGREE;
     let minutes = thousandths % THOUSANDTHS_PER_DEGREE;
