@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use igcfile::{
-    ARecord, AltitudeDatum, BRecord, CRecord, Date, ERecord, ExtensionEntry, ExtensionRecord,
-    Extensions, FRecord, FlightDate, HRecord, HSource, HValue, LRecord, Line, LineError,
-    LineErrorKind, Policy, Reader, Record, TaskDeclaration, TaskPoint, Text, Time, Timestamp, Tlc,
-    Violation,
+    ARecord, AltitudeDatum, BRecord, CRecord, DRecord, Date, ERecord, ExtensionEntry,
+    ExtensionRecord, Extensions, FRecord, FlightDate, HRecord, HSource, HValue, LRecord, Line,
+    LineError, LineErrorKind, Policy, Reader, Record, TaskDeclaration, TaskPoint, Text, Time,
+    Timestamp, Tlc, Violation,
 };
 
 type Item = Result<Line, LineError>;
@@ -480,6 +480,29 @@ fn malformed_c_records_are_malformed_in_both_presets() {
             assert_eq!(lines, [malformed(1, b'C')], "{line}");
         }
     }
+}
+
+#[test]
+fn reads_d_records() {
+    let input = b"D20331\r\nD10000\r\n";
+    let d_line = |number, differential, station_id| {
+        let record = Record::D(DRecord {
+            differential,
+            station_id,
+        });
+        untimed_line(number, record)
+    };
+    let expected = [d_line(1, true, 331), d_line(2, false, 0)];
+    assert_eq!(read(input, Policy::strict()), expected);
+    assert_eq!(read(input, Policy::lenient()), expected);
+}
+
+#[test]
+fn d_records_other_than_a_qualifier_and_a_station_id_are_malformed() {
+    let input = b"D\r\nD2\r\nD30331\r\nD2033\r\nD203311\r\nD2 331\r\n";
+    let expected = [1, 2, 3, 4, 5, 6].map(|number| malformed(number, b'D'));
+    assert_eq!(read(input, Policy::strict()), expected);
+    assert_eq!(read(input, Policy::lenient()), expected);
 }
 
 #[test]

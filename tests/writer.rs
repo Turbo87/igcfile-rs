@@ -3,10 +3,10 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use igcfile::{
-    ARecord, AltitudeDatum, BRecord, CRecord, Date, ERecord, ExtensionEntry, ExtensionRecord,
-    Extensions, FRecord, FlightDate, HRecord, HSource, HValue, InvalidRecord, LRecord, Record,
-    TaskDeclaration, TaskPoint, Text, Time, Tlc, WriteError, Writer, split_latitude,
-    split_longitude,
+    ARecord, AltitudeDatum, BRecord, CRecord, DRecord, Date, ERecord, ExtensionEntry,
+    ExtensionRecord, Extensions, FRecord, FlightDate, HRecord, HSource, HValue, InvalidRecord,
+    LRecord, Record, TaskDeclaration, TaskPoint, Text, Time, Tlc, WriteError, Writer,
+    split_latitude, split_longitude,
 };
 
 fn a_record(
@@ -192,6 +192,21 @@ fn rejects_c_records_that_the_line_cant_hold() {
     assert_matches!(rejection(&point(f64::NAN, 0.0)), WriteError::Invalid(error) if error == latitude);
     let longitude = InvalidRecord::Longitude;
     assert_matches!(rejection(&point(0.0, 180.1)), WriteError::Invalid(error) if error == longitude);
+}
+
+#[test]
+fn writes_d_records_with_crlf() {
+    let record = |differential, station_id| {
+        Record::D(DRecord {
+            differential,
+            station_id,
+        })
+    };
+    assert_eq!(write(&record(true, 331)), b"D20331\r\n");
+    assert_eq!(write(&record(false, 0)), b"D10000\r\n");
+    let station_id = InvalidRecord::StationId;
+    let rejected = rejection(&record(true, 10_000));
+    assert_matches!(rejected, WriteError::Invalid(error) if error == station_id);
 }
 
 #[test]

@@ -2,9 +2,10 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use igcfile::{
-    ARecord, AltitudeDatum, BRecord, CRecord, Date, ERecord, ExtensionEntry, ExtensionRecord,
-    Extensions, FRecord, FlightDate, HRecord, HSource, HValue, LRecord, Policy, Reader, Record,
-    TaskDeclaration, TaskPoint, Text, Time, Tlc, Writer, split_latitude, split_longitude,
+    ARecord, AltitudeDatum, BRecord, CRecord, DRecord, Date, ERecord, ExtensionEntry,
+    ExtensionRecord, Extensions, FRecord, FlightDate, HRecord, HSource, HValue, LRecord, Policy,
+    Reader, Record, TaskDeclaration, TaskPoint, Text, Time, Tlc, Writer, split_latitude,
+    split_longitude,
 };
 use proptest::prelude::*;
 
@@ -158,6 +159,15 @@ fn c_record() -> impl Strategy<Value = Record> {
     prop_oneof![declaration, point].prop_map(Record::C)
 }
 
+fn d_record() -> impl Strategy<Value = Record> {
+    (any::<bool>(), 0u16..10_000).prop_map(|(differential, station_id)| {
+        Record::D(DRecord {
+            differential,
+            station_id,
+        })
+    })
+}
+
 fn e_record() -> impl Strategy<Value = Record> {
     let code = "[!-~]{3}".prop_map(|code| Tlc::new_lenient(code.as_bytes()).unwrap());
     let fields = (time(), code, text("[ -}]{0,40}"));
@@ -277,6 +287,7 @@ fn record() -> impl Strategy<Value = Record> {
         a_record(),
         b_record,
         c_record(),
+        d_record(),
         e_record(),
         f_record(),
         h_record(),

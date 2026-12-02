@@ -18,9 +18,10 @@ pub use date_time::{Date, InvalidDate, InvalidTime, Time, Timestamp};
 pub use policy::Policy;
 pub use reader::{Line, LineError, LineErrorKind, Reader, Violation};
 pub use record::{
-    ARecord, AltitudeDatum, BRecord, CRecord, ERecord, ExtensionEntry, ExtensionRecord, Extensions,
-    FRecord, FlightDate, HRecord, HSource, HValue, InvalidExtensionRecord, InvalidExtensions,
-    LRecord, Record, TaskDeclaration, TaskPoint, split_latitude, split_longitude,
+    ARecord, AltitudeDatum, BRecord, CRecord, DRecord, ERecord, ExtensionEntry, ExtensionRecord,
+    Extensions, FRecord, FlightDate, HRecord, HSource, HValue, InvalidExtensionRecord,
+    InvalidExtensions, LRecord, Record, TaskDeclaration, TaskPoint, split_latitude,
+    split_longitude,
 };
 pub use text::{InvalidText, Text};
 pub use tlc::{InvalidTlc, Tlc};

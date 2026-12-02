@@ -7,6 +7,7 @@ use crate::{Date, InvalidRecord, Time};
 pub mod a;
 pub mod b;
 pub mod c;
+pub mod d;
 pub mod e;
 pub mod extension;
 pub mod f;
@@ -16,6 +17,7 @@ pub mod l;
 pub use a::ARecord;
 pub use b::{BRecord, split_latitude, split_longitude};
 pub use c::{CRecord, TaskDeclaration, TaskPoint};
+pub use d::DRecord;
 pub use e::ERecord;
 pub use extension::{
     ExtensionEntry, ExtensionRecord, Extensions, InvalidExtensionRecord, InvalidExtensions,
@@ -30,6 +32,7 @@ pub enum Record {
     A(ARecord),
     B(BRecord),
     C(CRecord),
+    D(DRecord),
     E(ERecord),
     F(FRecord),
     H(HRecord),

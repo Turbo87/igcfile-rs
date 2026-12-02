@@ -49,6 +49,9 @@ pub enum InvalidRecord {
     /// A number of turnpoints above 99, which 2 digits can't hold.
     #[error("the number of turnpoints is above 99")]
     Turnpoints,
+    /// A DGPS station ID above 9999, which 4 digits can't hold.
+    #[error("the DGPS station ID is above 9999")]
+    StationId,
     /// A time zone offset that isn't a multiple of 15 minutes, which the
     /// reader rejects.
     #[error("the time zone offset isn't a multiple of 15 minutes")]
@@ -96,6 +99,7 @@ impl<W: io::Write> Writer<W> {
                 record.write(&mut self.inner)?;
             }
             Record::C(record) => record.write(&mut self.inner)?,
+            Record::D(record) => record.write(&mut self.inner)?,
             Record::E(record) => record.write(&mut self.inner)?,
             Record::F(record) => record.write(&mut self.inner)?,
             Record::H(record) => record.write(&mut self.inner)?,
