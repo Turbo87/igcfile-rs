@@ -19,95 +19,243 @@ pub use value::{
     WindDirection, WindSpeed,
 };
 
-/// The most entries that the 2-digit count field of an I, J or M record holds.
+/// The most entries of an extension layout, because the count field of an
+/// `I`, `J` or `M` record has 2 digits.
 const MAX_ENTRIES: usize = 99;
 
-/// The 1-based byte of the first extension of a K or N record, after the
-/// time.
+/// The byte where the extensions of a `K` or `N` record start, after the
+/// record letter and the 6 bytes of the time.
+///
+/// Bytes count from 1 at the record letter.
 pub(crate) const FIRST_EXTENSION_BYTE_AFTER_TIME: u16 = 8;
 
-/// The layout of the extensions that follow the fixed fields of B, K or N
-/// records, which an I, J or M record holds.
+/// An extension layout: the [TLC](Tlc), position and width of each extension
+/// of a record type.
 ///
-/// Offsets count from 0 at the first byte after the fixed fields, so the same
-/// entry describes an I record from byte 36 and a J or M record from byte 8.
+/// Three records hold an extension layout. Each one applies to the records of
+/// one type that follow it in the file:
+///
+/// | Record                                | Layout for                      |
+/// | ------------------------------------- | ------------------------------- |
+/// | [`I`](crate::Record::I)               | [`B` records](crate::BRecord)   |
+/// | [`J`](crate::Record::J)               | [`K` records](crate::KRecord)   |
+/// | [`M`](crate::Record::M)               | [`N` records](crate::NRecord)   |
+///
+/// Until the first `I`, `J` or `M` record that sets it, a layout is empty.
+/// While it is empty, any bytes after the [basic data](crate::BRecord) of a
+/// `B` record, or after the time of a `K` or `N` record, are an
+/// [extension length mismatch](crate::Violation::ExtensionLengthMismatch). See
+/// [`Policy::allow_extension_length_mismatch()`](crate::Policy::allow_extension_length_mismatch).
+///
+/// A file has one `I` record, after the `H` records and before the first `B`
+/// record. The `J` record follows it. IGC-approved flight recorders must
+/// declare the TLCs `FXA`, `SIU`, `ENL` and `MOP` in the `I` record.
+///
+/// # Format in the file
+///
+/// The record holds a 2-digit count of extensions. Then it holds 7 bytes for
+/// each extension: the start byte (2 digits), the end byte (2 digits) and the
+/// [TLC](Tlc). The byte positions count from 1 at the record letter, and the
+/// end byte is part of the extension. For example, this `I` record declares
+/// `FXA` in bytes 36 to 38 and `ENL` in bytes 39 to 41 of each `B` record:
+///
+/// ```text
+/// I023638FXA3941ENL
+/// ```
+///
+/// The extensions of a `B` record start at byte 36, after the basic data of
+/// the fix. The extensions of a `K` or `N` record start at byte 8, after the
+/// time.
+///
+/// # Positions in this type
+///
+/// This type does not store the byte positions of the file. Each
+/// [`ExtensionEntry`] has an offset that counts from 0 at the first extension
+/// byte, and a width. So the same layout fits `I`, `J` and `M` records. In
+/// the example above, `FXA` has offset 0 and width 3, and `ENL` has offset 3
+/// and width 3.
+///
+/// # Rules
+///
+/// The extensions of a layout follow each other with no gaps, from offset 0.
+/// The layout declares each TLC once. [`ExtensionRecord::new()`] checks these
+/// rules. Some real files break them, so
+/// [`ExtensionRecord::new_lenient()`] and the
+/// [`Policy`](crate::Policy) of a [`Reader`](crate::Reader) can accept them.
+///
+/// A layout has at most 99 extensions, because the count has 2 digits. A byte
+/// position above 99 has 3 digits in the file. The [`Writer`](crate::Writer)
+/// writes it like that, and the reader accepts it only when
+/// [`Policy::allow_three_digit_byte_positions()`](crate::Policy::allow_three_digit_byte_positions)
+/// allows it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct ExtensionRecord {
+    /// The entries in ascending order of offset, with no overlap.
     entries: Vec<ExtensionEntry>,
-    /// The offset after the last entry, which is the length of matching
-    /// extension bytes.
+    /// The offset after the last entry.
+    ///
+    /// Extensions that follow the layout have exactly this number of bytes.
     length: usize,
-    /// The LAD, LOD and TDS entries, whose values must be all digits.
+    /// The `LAD`, `LOD` and `TDS` entries, whose values must be all digits.
     digit_entries: Vec<ExtensionEntry>,
 }
 
-/// One extension of an [`ExtensionRecord`].
+/// One extension of an [extension layout](ExtensionRecord): its TLC and its
+/// position in the extension bytes.
+///
+/// The position counts from 0 at the first extension byte, and not from the
+/// record letter. For example, in the `I` record `I023638FXA3941ENL`, `ENL`
+/// has offset 3 and width 3.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ExtensionEntry {
+    /// The TLC of the extension.
     pub code: Tlc,
-    /// The first byte of the extension, counted from 0 at the first byte after
-    /// the fixed fields.
+    /// The first byte of the extension.
+    ///
+    /// It counts from 0 at the first extension byte, so the `I` record start
+    /// byte 36 is offset 0.
     pub offset: u8,
     /// The number of bytes of the extension.
     pub width: u8,
 }
 
-/// The reason entries don't form an [`ExtensionRecord`].
+/// The error for entries that do not form an
+/// [extension layout](ExtensionRecord).
+///
+/// [`ExtensionRecord::new()`], [`ExtensionRecord::new_lenient()`] and
+/// [`ExtensionRecord::contiguous()`] return it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidExtensionRecord {
+    /// An entry has a width of 0.
     #[error("the extension has a width of zero")]
     EmptyRange,
+    /// An entry starts before the end of the entry before it.
+    ///
+    /// Entries must be in ascending order of offset.
     #[error("the extension starts at or before the end of the previous one")]
     Overlap,
+    /// The entries do not follow each other with no gaps from offset 0.
+    ///
+    /// Only [`ExtensionRecord::new()`] returns it.
     #[error("the extensions aren't back to back from the first byte after the fixed fields")]
     Gap,
+    /// Two entries have the same TLC.
+    ///
+    /// Only [`ExtensionRecord::new()`] returns it.
     #[error("the extension code is declared twice")]
     DuplicateCode,
+    /// There are more than 99 entries, which the 2-digit count of an `I`, `J`
+    /// or `M` record cannot hold.
     #[error("the extensions are more than the 99 that the count field holds")]
     TooManyEntries,
+    /// An entry of [`ExtensionRecord::contiguous()`] starts after offset 255,
+    /// which [`ExtensionEntry::offset`] cannot hold.
     #[error("the extension starts beyond offset 255")]
     OffsetOverflow,
 }
 
-/// The extensions of a B, K or N record, which pair the bytes after the fixed
-/// fields with the layout of the I, J or M record before it.
+/// The extensions of one `B`, `K` or `N` record: the data after its basic
+/// data.
 ///
-/// The bytes never hold a byte below 0x20. When their length differs from the
-/// layout, the positions of the extensions are unreliable, so every
-/// lookup returns `None` and [`Extensions::iter()`] yields nothing. Otherwise,
-/// every LAD, LOD and TDS value is all digits.
+/// The IGC specification calls this data "additions". A flight recorder can
+/// add data to each [fix](crate::BRecord), such as the [`FixAccuracy`] or the
+/// [`EngineNoiseLevel`]. `K` and `N` records hold only extensions after their
+/// time. Each extension has a [TLC](Tlc) and a fixed number of bytes. The
+/// [extension layout](ExtensionRecord) of the last `I`, `J` or `M` record
+/// gives the TLC and the position of each extension.
+///
+/// Read a typed value with [`Extensions::get()`] and a value type, such as
+/// [`FixAccuracy`]. The value type gives the unit. Read the bytes as they are
+/// with [`Extensions::get_bytes()`] or [`Extensions::iter()`]. To build
+/// extensions for writing, use an [`ExtensionsBuilder`].
+///
+/// ```
+/// # use std::sync::Arc;
+/// # use igcfile::{EngineNoiseLevel, ExtensionRecord, Extensions, FixAccuracy, Tlc};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// // The layout of the I record I023638FXA3941ENL.
+/// let layout = ExtensionRecord::contiguous([(Tlc::FXA, 3), (Tlc::ENL, 3)])?;
+/// let extensions = Extensions::new(Arc::new(layout), &b"012???"[..])?;
+///
+/// assert_eq!(extensions.get::<FixAccuracy>(), Some(12));
+/// // `?` bytes mean that the data is not available.
+/// assert_eq!(extensions.get::<EngineNoiseLevel>(), None);
+/// assert_eq!(extensions.get_bytes(Tlc::ENL), Some(&b"???"[..]));
+/// # Ok(()) }
+/// ```
+///
+/// # Rules
+///
+/// The bytes never hold a control byte, below 0x20. The bytes can have
+/// another length than the layout declares, through
+/// [`Extensions::new_lenient()`] or
+/// [`Policy::allow_extension_length_mismatch()`](crate::Policy::allow_extension_length_mismatch).
+/// Then the positions of the extensions are not reliable, so every lookup
+/// returns `None` and [`Extensions::iter()`] yields nothing. When the length
+/// is correct, every `LAD`, `LOD` and `TDS` value has only digits.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Extensions {
     layout: Arc<ExtensionRecord>,
+    /// The bytes after the basic data of the record.
     bytes: Bytes,
 }
 
-/// The reason bytes don't form [`Extensions`].
+/// The error for bytes that do not form [`Extensions`].
+///
+/// [`Extensions::new()`] and [`Extensions::new_lenient()`] return it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidExtensions {
+    /// The bytes hold a control byte, below 0x20, which would break the line.
     #[error("the extensions hold a byte below 0x20")]
     ControlByte,
+    /// The bytes do not have the length that the layout declares.
+    ///
+    /// Only [`Extensions::new()`] returns it.
     #[error("the length of the extensions differs from the layout")]
     LengthMismatch,
+    /// A `LAD`, `LOD` or `TDS` value has other bytes than digits.
     #[error("a LAD, LOD or TDS value isn't all digits")]
     NotDigits,
 }
 
-/// The codes of the extensions whose values hold further decimal digits of a
-/// field of the fix.
+/// The TLCs whose values add decimal digits to a field of the fix: `LAD` and
+/// `LOD` to the minutes of the latitude and longitude, and `TDS` to the
+/// seconds.
 const DIGIT_CODES: [Tlc; 3] = [Tlc::LAD, Tlc::LOD, Tlc::TDS];
 
-/// The deviations from the specification that [`ExtensionRecord::parse()`]
-/// accepts.
+/// The settings of a [`Policy`](crate::Policy) that
+/// [`ExtensionRecord::parse()`] uses.
 #[derive(Debug, Clone, Copy)]
 pub struct ExtensionRecordParsePolicy {
+    /// The value of [`Policy::allow_extension_gaps()`][setting].
+    ///
+    /// [setting]: crate::Policy::allow_extension_gaps
     pub allow_gaps: bool,
+    /// The value of [`Policy::allow_duplicate_extension_codes()`][setting].
+    ///
+    /// [setting]: crate::Policy::allow_duplicate_extension_codes
     pub allow_duplicate_codes: bool,
+    /// The value of [`Policy::allow_three_digit_byte_positions()`][setting].
+    ///
+    /// [setting]: crate::Policy::allow_three_digit_byte_positions
     pub allow_three_digit_byte_positions: bool,
 }
 
 impl ExtensionRecord {
-    /// Entries back to back from offset 0, each with a code of its own.
+    /// Creates an extension layout that follows all rules of the
+    /// specification.
+    ///
+    /// The entries must follow each other with no gaps from offset 0, and each
+    /// TLC must be different. [`ExtensionRecord::contiguous()`] computes the
+    /// offsets from the widths.
+    ///
+    /// # Errors
+    ///
+    /// - [`InvalidExtensionRecord::Gap`] when an entry does not start at the
+    ///   end of the entry before it, or the first entry not at offset 0.
+    /// - [`InvalidExtensionRecord::DuplicateCode`] when two entries have the
+    ///   same TLC.
+    /// - The errors of [`ExtensionRecord::new_lenient()`].
     pub fn new(
         entries: impl IntoIterator<Item = ExtensionEntry>,
     ) -> Result<ExtensionRecord, InvalidExtensionRecord> {
@@ -121,8 +269,17 @@ impl ExtensionRecord {
         Ok(record)
     }
 
-    /// Entries in ascending order that don't overlap, which may leave gaps and
-    /// declare a code twice.
+    /// Creates an extension layout that can have gaps and declare a TLC twice.
+    ///
+    /// Some real files break these rules. The bytes in a gap belong to no
+    /// extension.
+    ///
+    /// # Errors
+    ///
+    /// - [`InvalidExtensionRecord::TooManyEntries`] for more than 99 entries.
+    /// - [`InvalidExtensionRecord::EmptyRange`] when an entry has a width of 0.
+    /// - [`InvalidExtensionRecord::Overlap`] when an entry starts before the
+    ///   end of the entry before it.
     pub fn new_lenient(
         entries: impl IntoIterator<Item = ExtensionEntry>,
     ) -> Result<ExtensionRecord, InvalidExtensionRecord> {
@@ -152,8 +309,15 @@ impl ExtensionRecord {
         })
     }
 
-    /// Entries of the given codes and widths back to back from offset 0, which
-    /// [`ExtensionRecord::new()`] then checks.
+    /// Creates an extension layout from the TLC and width of each extension.
+    ///
+    /// The extensions follow each other with no gaps from offset 0.
+    ///
+    /// # Errors
+    ///
+    /// - [`InvalidExtensionRecord::OffsetOverflow`] when an extension would
+    ///   start after offset 255.
+    /// - The errors of [`ExtensionRecord::new()`].
     pub fn contiguous(
         entries: impl IntoIterator<Item = (Tlc, u8)>,
     ) -> Result<ExtensionRecord, InvalidExtensionRecord> {
@@ -171,17 +335,22 @@ impl ExtensionRecord {
         ExtensionRecord::new(entries.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Returns the entries in ascending order of offset.
     pub fn entries(&self) -> &[ExtensionEntry] {
         &self.entries
     }
 
-    /// The I, J or M record read from the bytes after the record letter, whose
-    /// extensions start at the 1-based byte `first_byte`.
+    /// Parses an `I`, `J` or `M` record from the bytes after the record letter.
+    ///
+    /// `first_byte` is the position of the first extension byte in the records
+    /// that the layout applies to, counted from 1 at the record letter.
     pub(crate) fn parse(
         bytes: &[u8],
         first_byte: u16,
         policy: ExtensionRecordParsePolicy,
     ) -> Result<Self, LineErrorKind> {
+        // The length of the ranges tells how many positions have 3 digits, so
+        // trailing spaces would make the record unreadable.
         let bytes = bytes.trim_ascii_end();
         let (count, rest) = bytes.split_at_checked(2).ok_or(LineErrorKind::Malformed)?;
         let count: usize = number(count).ok_or(LineErrorKind::Malformed)?;
@@ -200,8 +369,11 @@ impl ExtensionRecord {
         Err(LineErrorKind::Policy(violation))
     }
 
-    /// Writes the record after its record letter, with the extensions starting
-    /// at the 1-based byte `first_byte`.
+    /// Writes the `I`, `J` or `M` record without its record letter.
+    ///
+    /// `first_byte` is the position of the first extension byte in the records
+    /// that the layout applies to, counted from 1 at the record letter. A
+    /// position above 99 gets 3 digits.
     pub(crate) fn write(&self, out: &mut impl io::Write, first_byte: u16) -> io::Result<()> {
         write!(out, "{:02}", self.entries.len())?;
         for entry in &self.entries {
@@ -215,19 +387,22 @@ impl ExtensionRecord {
 }
 
 impl ExtensionEntry {
-    /// The offset of the first byte after the extension.
+    /// Returns the offset of the first byte after the extension.
     fn end(&self) -> u16 {
         u16::from(self.offset) + u16::from(self.width)
     }
 
+    /// Returns the offsets of the bytes of the extension.
     fn range(&self) -> Range<usize> {
         usize::from(self.offset)..usize::from(self.end())
     }
 }
 
 impl Extensions {
-    /// The extensions of a B, K or N record read from `bytes`, which
-    /// `layout` declares.
+    /// Parses the extensions of a `B`, `K` or `N` record from the bytes after
+    /// its basic data.
+    ///
+    /// The reader checks the whole line for control bytes before.
     pub(crate) fn parse(
         bytes: Bytes,
         layout: &Arc<ExtensionRecord>,
@@ -241,8 +416,15 @@ impl Extensions {
         Ok(extensions)
     }
 
-    /// Bytes as long as the layout declares, with LAD, LOD and TDS values
-    /// of digits.
+    /// Creates extensions from bytes with the length that the layout declares.
+    ///
+    /// # Errors
+    ///
+    /// - [`InvalidExtensions::ControlByte`] when a byte is below 0x20.
+    /// - [`InvalidExtensions::LengthMismatch`] when the bytes do not have the
+    ///   length that the layout declares.
+    /// - [`InvalidExtensions::NotDigits`] when a `LAD`, `LOD` or `TDS` value
+    ///   has other bytes than digits.
     pub fn new(
         layout: Arc<ExtensionRecord>,
         bytes: impl Into<Bytes>,
@@ -254,9 +436,16 @@ impl Extensions {
         Ok(extensions)
     }
 
-    /// Bytes of any length, whose extensions are then unavailable unless the
-    /// length matches the layout. LAD, LOD and TDS values of other bytes
-    /// than digits are rejected only when it does.
+    /// Creates extensions from bytes of any length.
+    ///
+    /// When the length differs from the layout, the lookups return `None`.
+    /// [`Extensions::as_bytes()`] still returns the bytes.
+    ///
+    /// # Errors
+    ///
+    /// - [`InvalidExtensions::ControlByte`] when a byte is below 0x20.
+    /// - [`InvalidExtensions::NotDigits`] when the length matches the layout
+    ///   and a `LAD`, `LOD` or `TDS` value has other bytes than digits.
     pub fn new_lenient(
         layout: Arc<ExtensionRecord>,
         bytes: impl Into<Bytes>,
@@ -268,8 +457,8 @@ impl Extensions {
         Extensions::new_without_control_bytes(layout, bytes)
     }
 
-    /// Like [`Extensions::new_lenient()`] for bytes that hold no control
-    /// bytes, which the reader has already checked for the whole line.
+    /// Creates extensions like [`Extensions::new_lenient()`], for bytes that
+    /// the caller knows to hold no control bytes.
     fn new_without_control_bytes(
         layout: Arc<ExtensionRecord>,
         bytes: Bytes,
@@ -284,18 +473,25 @@ impl Extensions {
         Ok(extensions)
     }
 
+    /// Returns the extension layout of the record.
     pub fn layout(&self) -> &Arc<ExtensionRecord> {
         &self.layout
     }
 
-    /// The bytes after the fixed fields, as the record holds them.
+    /// Returns all bytes after the basic data of the record, as the file holds
+    /// them.
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes
     }
 
-    /// The bytes of the first extension with the code.
+    /// Returns the bytes of the first extension with the TLC.
+    ///
+    /// Returns `None` when the layout does not declare the TLC, or when the
+    /// length of the bytes differs from the layout.
     pub fn get_bytes(&self, code: Tlc) -> Option<&[u8]> {
         let find = |(entry_code, _): &(Tlc, &[u8])| *entry_code == code;
+        // `BRecord` looks up `LAD`, `LOD` and `TDS` for every fix, so these
+        // lookups search only the short list of digit entries.
         let value = if DIGIT_CODES.contains(&code) {
             self.digit_values().find(find)
         } else {
@@ -304,22 +500,31 @@ impl Extensions {
         value.map(|(_, bytes)| bytes)
     }
 
-    /// The value of the first extension with the code of `T`.
+    /// Returns the typed value of the first extension with the TLC of `T`.
+    ///
+    /// Returns `None` when [`Extensions::get_bytes()`] does, and when
+    /// [`ExtensionValue::decode()`] does, such as for `?` bytes.
     pub fn get<T: ExtensionValue>(&self) -> Option<T::Value> {
         T::decode(self.get_bytes(T::CODE)?)
     }
 
-    /// The codes and bytes of the extensions in layout order.
+    /// Returns the TLC and the bytes of each extension in layout order.
+    ///
+    /// Yields nothing when the length of the bytes differs from the layout.
     pub fn iter(&self) -> impl Iterator<Item = (Tlc, &[u8])> {
         self.values(&self.layout.entries)
     }
 
-    /// The codes and bytes of the LAD, LOD and TDS extensions in layout order.
+    /// Returns the TLC and the bytes of each `LAD`, `LOD` and `TDS` extension
+    /// in layout order.
     fn digit_values(&self) -> impl Iterator<Item = (Tlc, &[u8])> {
         self.values(&self.layout.digit_entries)
     }
 
-    /// The codes and bytes of the entries, which are entries of the layout.
+    /// Returns the TLC and the bytes of each entry, or nothing when the length
+    /// of the bytes differs from the layout.
+    ///
+    /// The entries must be entries of the layout.
     fn values<'a>(
         &'a self,
         entries: &'a [ExtensionEntry],
@@ -334,16 +539,19 @@ impl Extensions {
             .map(|entry| (entry.code, &self.bytes[entry.range()]))
     }
 
+    /// Returns whether the bytes have the length that the layout declares.
     pub(crate) fn has_declared_length(&self) -> bool {
         self.bytes.len() == self.layout.length
     }
 }
 
-/// Whether the value is all digits, if its code requires that.
+/// Returns whether the value has only digits, or the TLC does not need that.
 fn has_required_digits(code: Tlc, value: &[u8]) -> bool {
     !DIGIT_CODES.contains(&code) || value.iter().all(u8::is_ascii_digit)
 }
 
+/// Returns whether the entries leave a gap, before the first entry or between
+/// two entries.
 fn has_gaps(entries: &[ExtensionEntry]) -> bool {
     let mut next_offset = 0;
     entries.iter().any(|entry| {
@@ -358,13 +566,17 @@ fn has_duplicate_codes(entries: &[ExtensionEntry]) -> bool {
     !entries.iter().all(|entry| codes.insert(entry.code))
 }
 
-/// The entries of the `count` ranges that `bytes` declare from the 1-based
-/// byte `first_byte`, unless the count doesn't fit the length of `bytes`.
+/// Parses the `count` ranges of an `I`, `J` or `M` record into entries.
 ///
-/// A byte position has 2 digits, or 3 digits above 99, and a code can start
-/// with digits. A range takes 7 bytes with 2-digit positions and one more for
-/// each 3-digit position, so the length of `bytes` says how many positions
-/// have 3 digits. Since the positions ascend, these are the last ones.
+/// `first_byte` is the position of offset 0, counted from 1 at the record
+/// letter. Returns `None` when the ranges do not fit the length of `bytes`,
+/// do not ascend, overlap or start before `first_byte`.
+///
+/// A byte position has 2 digits, or 3 digits above 99. A TLC can start with
+/// digits, so the digits alone do not show where a position ends. Instead, a
+/// range takes 7 bytes with 2-digit positions and one more byte for each
+/// 3-digit position. So the length of `bytes` tells how many positions have 3
+/// digits. The positions ascend, so these are the last ones.
 fn parse_entries(mut bytes: &[u8], count: usize, first_byte: u16) -> Option<Vec<ExtensionEntry>> {
     let three_digits = bytes.len().checked_sub(7 * count)?;
     let two_digits = (2 * count).checked_sub(three_digits)?;
@@ -386,9 +598,11 @@ fn parse_entries(mut bytes: &[u8], count: usize, first_byte: u16) -> Option<Vec<
     Some(entries)
 }
 
-/// The 1-based start and end positions and the code of the range at the start
-/// of `bytes`, whose positions have the given numbers of digits, and the bytes
-/// after it.
+/// Splits the range at the start of `bytes` into its start position, end
+/// position and TLC, and returns the bytes after it.
+///
+/// The positions count from 1 at the record letter, and have the given
+/// numbers of digits.
 fn split_range(
     bytes: &[u8],
     start_digits: usize,
@@ -400,8 +614,11 @@ fn split_range(
     Some((start, end, Tlc::try_from(code).ok()?, rest))
 }
 
-/// The byte position of `digits` digits at the start of `bytes`, which has 3
-/// digits exactly when it's above 99, and the bytes after it.
+/// Splits a byte position of `digits` digits from the start of `bytes`, and
+/// returns the bytes after it.
+///
+/// Returns `None` unless the position has 3 digits exactly when it is above
+/// 99.
 fn position(bytes: &[u8], digits: usize) -> Option<(u16, &[u8])> {
     let (field, rest) = bytes.split_at_checked(digits)?;
     let position: u16 = number(field)?;

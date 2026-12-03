@@ -4,25 +4,40 @@ use std::str::Utf8Error;
 
 use bytes::Bytes;
 
-/// The text of an A, C, E, H or L record, as the file holds it.
+/// Free text in an `A`, `C`, `E`, `H` or `L` record, as bytes from the file.
 ///
-/// It never holds a byte below 0x20. A file has no single encoding, so the
-/// bytes stay as read and the caller chooses how to decode them.
+/// A text never holds a byte below 0x20. These bytes are control characters.
+/// CR and LF among them would end the line when a [`Writer`] writes the text.
+///
+/// The IGC character set ends at 0x7D, but a text can hold bytes above it.
+/// A [`Reader`] returns such bytes only with
+/// [`allow_bytes_outside_charset()`], and a [`Writer`] writes them as they
+/// are.
+///
+/// IGC files have no single encoding for bytes above 0x7F. So a text keeps
+/// the bytes as read, and the caller chooses how to decode them with
+/// [`to_str()`](Text::to_str) or [`decode()`](Text::decode).
+///
+/// [`Reader`]: crate::Reader
+/// [`Writer`]: crate::Writer
+/// [`allow_bytes_outside_charset()`]: crate::Policy::allow_bytes_outside_charset()
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Text(Bytes);
 
-/// The error for text with a byte below 0x20.
+/// The error for a text with a byte below 0x20.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("the text holds a byte below 0x20")]
 pub struct InvalidText;
 
 impl Text {
-    /// Text from a compile-time string.
+    /// Creates a text from a string with a `'static` lifetime, without a
+    /// copy.
     ///
     /// # Panics
     ///
-    /// Panics on a byte below 0x20, which fails compilation in a const
-    /// context. [`Text::from_bytes()`] checks runtime input.
+    /// Panics when the string holds a byte below 0x20. In a const context,
+    /// the panic is a compile error. For input at runtime, use
+    /// [`Text::from_bytes()`], which returns an error instead.
     pub const fn from_static(text: &'static str) -> Text {
         if has_control_bytes(text.as_bytes()) {
             panic!("the text holds a byte below 0x20");
@@ -30,6 +45,11 @@ impl Text {
         Text(Bytes::from_static(text.as_bytes()))
     }
 
+    /// Creates a text from bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidText`] when the bytes hold a byte below 0x20.
     pub fn from_bytes(bytes: impl Into<Bytes>) -> Result<Text, InvalidText> {
         let bytes = bytes.into();
         if has_control_bytes(&bytes) {
@@ -39,17 +59,37 @@ impl Text {
         }
     }
 
+    /// The bytes of the text, as the file holds them.
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
 
-    /// The text as UTF-8, or an error when the bytes aren't valid UTF-8.
+    /// The text as a string, when its bytes are UTF-8.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`Utf8Error`] when the bytes aren't valid UTF-8.
     pub fn to_str(&self) -> Result<&str, Utf8Error> {
         str::from_utf8(&self.0)
     }
 
-    /// The text as UTF-8 when the bytes are valid UTF-8, and decoded as
-    /// Windows-1252 otherwise.
+    /// The text as a string, decoded as UTF-8 when the bytes are valid UTF-8
+    /// and as Windows-1252 otherwise.
+    ///
+    /// Windows-1252 gives a character for each byte, so this never fails.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// use igcfile::Text;
+    ///
+    /// let utf_8 = Text::from_bytes(&b"M\xc3\xbcller"[..])?;
+    /// let windows_1252 = Text::from_bytes(&b"M\xfcller"[..])?;
+    /// assert_eq!(utf_8.decode(), "Müller");
+    /// assert_eq!(windows_1252.decode(), "Müller");
+    /// # Ok(()) }
+    /// ```
     pub fn decode(&self) -> Cow<'_, str> {
         match self.to_str() {
             Ok(text) => Cow::Borrowed(text),
@@ -58,7 +98,10 @@ impl Text {
     }
 }
 
+/// Whether the bytes hold a byte below 0x20.
 const fn has_control_bytes(mut bytes: &[u8]) -> bool {
+    // A `const fn` can't use iterators, so the loop reads one byte at a time
+    // with a slice pattern.
     while let [byte, rest @ ..] = bytes {
         if *byte < 0x20 {
             return true;
@@ -68,9 +111,11 @@ const fn has_control_bytes(mut bytes: &[u8]) -> bool {
     false
 }
 
-/// The character for a Windows-1252 byte, with the five bytes the encoding
-/// leaves undefined mapped to the C1 control characters of the same value, as
-/// the WHATWG Encoding Standard does.
+/// The character for a byte in Windows-1252.
+///
+/// Only the bytes 0x80 to 0x9F differ from the Unicode code point of the same
+/// value. Windows-1252 leaves five of them undefined. Like the WHATWG Encoding
+/// Standard, this maps them to the C1 control characters of the same value.
 fn decode_windows_1252(byte: u8) -> char {
     const RANGE_80_TO_9F: [char; 32] = [
         '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž',

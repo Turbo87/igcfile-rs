@@ -7,44 +7,95 @@ use super::{
 };
 use crate::Tlc;
 
-/// Builds [`Extensions`] by setting the value of each declared code.
+/// A builder of the [`Extensions`] of `B`, `K` or `N` records, for writing a
+/// file.
 ///
-/// Gaps between the entries of the layout hold `?`. Setting a code that
-/// the layout declares twice sets every entry with that code.
+/// Create it with [`Extensions::builder()`] and an
+/// [extension layout](ExtensionRecord). Then set a value for each [TLC](Tlc)
+/// that the layout declares, and call [`build()`](ExtensionsBuilder::build).
+///
+/// - [`set()`](ExtensionsBuilder::set) writes a typed value, such as a
+///   [`FixAccuracy`](crate::FixAccuracy).
+/// - [`set_bytes()`](ExtensionsBuilder::set_bytes) writes the bytes of the
+///   extension as they are.
+/// - [`set_unavailable()`](ExtensionsBuilder::set_unavailable) writes `?`
+///   bytes, which mean that the data is not available.
+///
+/// The [`Writer`](crate::Writer) rejects a `B`, `K` or `N` record whose
+/// [extension layout](ExtensionRecord) differs from the last `I`, `J` or `M`
+/// record that it wrote for that record type. See
+/// [`InvalidRecord::ExtensionLayoutMismatch`](crate::InvalidRecord::ExtensionLayoutMismatch).
+///
+/// ```
+/// # use std::sync::Arc;
+/// # use igcfile::{ExtensionRecord, Extensions, FixAccuracy, Tlc};
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let layout = ExtensionRecord::contiguous([(Tlc::FXA, 3), (Tlc::ENL, 3)])?;
+/// let mut builder = Extensions::builder(Arc::new(layout));
+///
+/// builder.set::<FixAccuracy>(12)?;
+/// builder.set_unavailable(Tlc::ENL)?;
+/// let extensions = builder.build()?;
+/// assert_eq!(extensions.as_bytes(), b"012???");
+///
+/// // Each build needs a value for every TLC again.
+/// assert!(builder.build().is_err());
+/// # Ok(()) }
+/// ```
+///
+/// A lenient layout can have gaps between its extensions. The builder fills
+/// the gaps with `?`. When the layout declares a TLC twice, the builder sets
+/// every extension with that TLC.
 #[derive(Debug, Clone)]
 pub struct ExtensionsBuilder {
     layout: Arc<ExtensionRecord>,
+    /// The bytes of the next build, or empty until the first value after a
+    /// build is set.
     bytes: BytesMut,
-    /// The entries that hold a value, one bit per entry in layout order.
+    /// The entries that have a value, one bit per entry in layout order.
+    ///
+    /// A layout has at most 99 entries, so 128 bits hold them all.
     set_entries: u128,
 }
 
-/// The reason a value can't be set for a code.
+/// The error for a value that an [`ExtensionsBuilder`] cannot set.
 ///
-/// After the error, the code has no value until it's set again.
+/// The setters of the builder return it. After the error, the TLC has no value
+/// until a setter succeeds for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidExtensionField {
+    /// The layout does not declare the TLC.
     #[error("the layout doesn't declare the code")]
     UndeclaredCode,
+    /// The bytes for [`ExtensionsBuilder::set_bytes()`] do not have the width
+    /// that the layout declares.
     #[error("the number of bytes differs from the declared width")]
     WidthMismatch,
+    /// The bytes hold a control byte, below 0x20, which would break the line.
     #[error("the value holds a byte below 0x20")]
     ControlByte,
+    /// A `LAD`, `LOD` or `TDS` value has other bytes than digits.
+    ///
+    /// These TLCs cannot be unavailable, so `?` bytes also cause this error.
     #[error("a LAD, LOD or TDS value isn't all digits")]
     NotDigits,
+    /// The typed value does not fit the extension.
     #[error(transparent)]
     Value(#[from] InvalidExtensionValue),
 }
 
-/// The code of a declared extension that has no value.
+/// The error for a build with a declared TLC that has no value.
+///
+/// [`ExtensionsBuilder::build()`] returns it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("the {} extension has no value", .code.as_str())]
 pub struct MissingExtensionValue {
+    /// The first TLC in layout order that has no value.
     pub code: Tlc,
 }
 
 impl Extensions {
-    /// A builder of extensions that `layout` declares.
+    /// Creates an [`ExtensionsBuilder`] for the extension layout.
     pub fn builder(layout: Arc<ExtensionRecord>) -> ExtensionsBuilder {
         ExtensionsBuilder {
             layout,
@@ -55,7 +106,19 @@ impl Extensions {
 }
 
 impl ExtensionsBuilder {
-    /// Sets the value of the code of `T`, encoded for the declared width.
+    /// Sets the extension with the TLC of `T` to a typed value.
+    ///
+    /// The value type converts the value to bytes of the declared width.
+    ///
+    /// # Errors
+    ///
+    /// - [`InvalidExtensionField::UndeclaredCode`] when the layout does not
+    ///   declare the TLC of `T`.
+    /// - [`InvalidExtensionField::Value`] when the value does not fit the
+    ///   declared width.
+    /// - [`InvalidExtensionField::ControlByte`] and
+    ///   [`InvalidExtensionField::NotDigits`] when `T` writes bytes that the
+    ///   extension cannot hold.
     pub fn set<T: ExtensionValue>(&mut self, value: T::Value) -> Result<(), InvalidExtensionField>
     where
         T::Value: Clone,
@@ -63,7 +126,18 @@ impl ExtensionsBuilder {
         self.set_fields(T::CODE, |field| Ok(T::encode(value.clone(), field)?))
     }
 
-    /// Sets the bytes of a code, which have exactly the declared width.
+    /// Sets the extension with the TLC `code` to `bytes`, as they are.
+    ///
+    /// # Errors
+    ///
+    /// - [`InvalidExtensionField::UndeclaredCode`] when the layout does not
+    ///   declare the TLC.
+    /// - [`InvalidExtensionField::WidthMismatch`] when `bytes` does not have
+    ///   the declared width.
+    /// - [`InvalidExtensionField::ControlByte`] when `bytes` holds a byte below
+    ///   0x20.
+    /// - [`InvalidExtensionField::NotDigits`] when the TLC is `LAD`, `LOD` or
+    ///   `TDS` and `bytes` has other bytes than digits.
     pub fn set_bytes(&mut self, code: Tlc, bytes: &[u8]) -> Result<(), InvalidExtensionField> {
         self.set_fields(code, |field| {
             if field.len() != bytes.len() {
@@ -74,8 +148,15 @@ impl ExtensionsBuilder {
         })
     }
 
-    /// Sets a code to `?`, which marks unavailable data. LAD, LOD and TDS
-    /// values can't be unavailable.
+    /// Sets the extension with the TLC `code` to `?` bytes, which mean that the
+    /// data is not available.
+    ///
+    /// # Errors
+    ///
+    /// - [`InvalidExtensionField::UndeclaredCode`] when the layout does not
+    ///   declare the TLC.
+    /// - [`InvalidExtensionField::NotDigits`] when the TLC is `LAD`, `LOD` or
+    ///   `TDS`, because their values must be digits.
     pub fn set_unavailable(&mut self, code: Tlc) -> Result<(), InvalidExtensionField> {
         self.set_fields(code, |field| {
             field.fill(b'?');
@@ -83,15 +164,16 @@ impl ExtensionsBuilder {
         })
     }
 
-    /// The extensions with the values set since the last build, which the
-    /// builder then forgets.
+    /// Returns the extensions with the values set since the last build.
     ///
-    /// The builder reuses its buffer once the extensions it built before are
-    /// dropped.
+    /// After a successful build, no TLC has a value, so the builder is ready
+    /// for the next record. The builder reuses its memory when the extensions
+    /// of earlier builds are dropped.
     ///
     /// # Errors
     ///
-    /// Fails with the first declared code that has no value.
+    /// Returns [`MissingExtensionValue`] with the first declared TLC that has
+    /// no value. The builder keeps its values then.
     pub fn build(&mut self) -> Result<Extensions, MissingExtensionValue> {
         let entries = self.layout.entries();
         let missing = (0..entries.len()).find(|&index| self.set_entries & 1 << index == 0);
@@ -105,9 +187,11 @@ impl ExtensionsBuilder {
         Ok(Extensions { layout, bytes })
     }
 
-    /// Fills the bytes with `?` after a build. Filling them only when the next
-    /// value is set lets the buffer be reclaimed once the extensions built
-    /// from it are dropped.
+    /// Fills the bytes with `?` when they are empty after a build.
+    ///
+    /// The builder fills them when the next value is set, and not in
+    /// [`build()`](ExtensionsBuilder::build). So the buffer can get its memory
+    /// back when the extensions of the last build are dropped first.
     fn fill(&mut self) {
         let last_entry = self.layout.entries().last();
         let length = last_entry.map_or(0, |entry| entry.range().end);
@@ -116,8 +200,10 @@ impl ExtensionsBuilder {
         }
     }
 
-    /// Writes the fields of every entry with the code, which then hold a value
-    /// unless writing one fails.
+    /// Calls `write` for the field of every entry with the TLC, and checks the
+    /// bytes it writes.
+    ///
+    /// The TLC has a value only when every write and check succeeds.
     fn set_fields(
         &mut self,
         code: Tlc,

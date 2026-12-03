@@ -5,17 +5,52 @@ use bytes::Bytes;
 use super::{has_two_digit_year, number, parse_date, write_date};
 use crate::{Date, InvalidRecord, LineErrorKind, Text, Tlc, Violation, WriteError};
 
-/// The H record, which holds one header value of the flight.
+/// A header value of the file, such as the pilot or the date of the flight.
+///
+/// The `H` record ("File header") holds one header value. The `H` records come
+/// before the first [fix](crate::BRecord). A header line looks like this:
+///
+/// ```text
+/// HFPLTPILOTINCHARGE:John Doe
+/// ```
+///
+/// - `F` is the [source](HSource) of the value.
+/// - `PLT` is the [TLC](crate::Tlc) of the header, which [`HValue::code()`]
+///   returns.
+/// - `PILOTINCHARGE` is the [friendly name](HRecord::friendly_name), which
+///   ends at the first `:`.
+/// - `John Doe` is the [value](HValue).
+///
+/// The [`Reader`](crate::Reader) parses the value of each known TLC into its
+/// own [`HValue`] variant. The content of an `H` record can have two
+/// violations. One is a
+/// [nonstandard source](crate::Violation::NonstandardHRecordSource). The
+/// other is a [value that doesn't parse](crate::Violation::UnparsableKnownHeader),
+/// such as a [flight date](FlightDate) that isn't a date. The
+/// [`Policy`](crate::Policy) decides which of them the reader accepts.
+///
+/// The [`Writer`](crate::Writer) rejects some `H` records that wouldn't read
+/// back as the same record, such as a friendly name with a `:`, with an
+/// [`InvalidRecord`] error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HRecord {
+    /// The source of the header value.
     pub source: HSource,
-    /// The name before the `:` that some recorders write ahead of the value,
-    /// such as `PILOTINCHARGE` in `HFPLTPILOTINCHARGE:John Doe`.
+    /// The name between the TLC and the `:`, such as `PILOTINCHARGE` in
+    /// `HFPLTPILOTINCHARGE:John Doe`.
+    ///
+    /// Without a friendly name, the reader reads the text before the first
+    /// `:` of the value as the friendly name. So a value with a `:` needs a
+    /// friendly name to read back the same. The friendly name itself can't
+    /// hold a `:`, and the writer rejects it with
+    /// [`InvalidRecord::FriendlyNameWithColon`].
     pub friendly_name: Option<Text>,
+    /// The header value, which also gives the TLC of the header.
     pub value: HValue,
 }
 
 impl HRecord {
+    /// Creates an `H` record from its parts.
     pub fn new(source: HSource, friendly_name: Option<Text>, value: HValue) -> HRecord {
         HRecord {
             source,
@@ -24,7 +59,11 @@ impl HRecord {
         }
     }
 
-    /// The H record read from the bytes after the record letter.
+    /// Reads an `H` record from the bytes after the record letter.
+    ///
+    /// A line without a valid source letter and TLC is
+    /// [`LineErrorKind::Malformed`]. A nonstandard source and a known value
+    /// that doesn't parse are violations, unless `policy` allows them.
     pub(crate) fn parse(bytes: &Bytes, policy: HRecordParsePolicy) -> Result<Self, LineErrorKind> {
         let (source, friendly_name, code, text) =
             parse_fields(bytes).ok_or(LineErrorKind::Malformed)?;
@@ -39,7 +78,13 @@ impl HRecord {
         Ok(HRecord::new(source, friendly_name, value))
     }
 
+    /// Writes the `H` record from its record letter to the end of its value.
+    ///
+    /// It checks the source, the friendly name and the value before it writes
+    /// the first byte.
     pub(crate) fn write(&self, out: &mut impl io::Write) -> Result<(), WriteError> {
+        // A source that reads back as another variant, such as
+        // `Nonstandard(b'F')`, or not at all, fails this check.
         let source = self.source.as_byte();
         if HSource::from_byte(source) != Some(self.source) {
             return Err(InvalidRecord::HRecordSource.into());
@@ -59,26 +104,39 @@ impl HRecord {
     }
 }
 
-/// The deviations from the specification that [`HRecord::parse()`] accepts.
+/// The settings of [`Policy`](crate::Policy) that [`HRecord::parse()`] uses.
 #[derive(Debug, Clone, Copy)]
 pub struct HRecordParsePolicy {
+    /// The setting `allow_nonstandard_h_record_source` of
+    /// [`Policy`](crate::Policy).
     pub allow_nonstandard_source: bool,
+    /// The setting of the same name in [`Policy`](crate::Policy).
     pub allow_unparsable_known_headers: bool,
 }
 
-/// The data source of an H record.
+/// The source of an `H` record value: the letter after the `H`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HSource {
     /// The flight recorder, written as `F`.
     FlightRecorder,
-    /// A source after the flight, such as an official observer, written as `O`.
+    /// A source other than the flight recorder, such as an official observer,
+    /// written as `O`.
     Other,
     /// An uppercase letter other than `F` and `O`, such as the `P` in
-    /// `HPCM2Crew2:`, which the specification doesn't define.
+    /// `HPCM2Crew2:`.
+    ///
+    /// The reader accepts it only when the policy allows it, see
+    /// [`Policy::allow_nonstandard_h_record_source()`][allow]. The writer
+    /// rejects a `Nonstandard` source that is `F`, `O` or not an uppercase
+    /// letter, with [`InvalidRecord::HRecordSource`].
+    ///
+    /// [allow]: crate::Policy::allow_nonstandard_h_record_source
     Nonstandard(u8),
 }
 
 impl HSource {
+    /// Reads the source from its letter, or returns `None` for a byte that
+    /// isn't an uppercase letter.
     fn from_byte(byte: u8) -> Option<HSource> {
         match byte {
             b'F' => Some(HSource::FlightRecorder),
@@ -88,6 +146,7 @@ impl HSource {
         }
     }
 
+    /// Returns the letter of the source.
     fn as_byte(self) -> u8 {
         match self {
             HSource::FlightRecorder => b'F',
@@ -97,58 +156,79 @@ impl HSource {
     }
 }
 
-/// The value of an H record, with one variant per code that the specification
-/// defines.
+/// The value of an `H` record, with a variant for each header TLC that the
+/// specification defines.
+///
+/// Most variants hold the value as [`Text`]. The `DTE`, `TZN`, `FXA` and `ALG`
+/// variants hold a parsed value. A TLC without a variant of its own gives
+/// [`HValue::Other`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HValue {
-    /// DTE, the UTC date of the flight.
+    /// `DTE`, the date of the flight and the flight number.
     FlightDate(FlightDate),
-    /// TZN, the offset from UTC to local time in minutes.
+    /// `TZN`, the offset from UTC to local time in minutes.
+    ///
+    /// The line holds the offset in hours with up to 2 decimals and an
+    /// optional `-`, such as `-5.5` for -330 minutes. A `+` doesn't parse. The
+    /// offset is a multiple of 15 minutes. The reader rejects other offsets,
+    /// and the writer rejects them with [`InvalidRecord::TimeZoneOffset`].
     TimeZoneOffset(i16),
-    /// FXA, the fix accuracy in metres.
+    /// `FXA`, the fix accuracy in metres, written with at least 3 digits.
     FixAccuracy(u16),
-    /// ALG, the datum of the GNSS altitude.
+    /// `ALG`, the datum of the GNSS altitude.
     AltitudeDatum(AltitudeDatum),
-    /// PLT, the pilot in charge.
+    /// `PLT`, the pilot in charge.
     Pilot(Text),
-    /// CM2, the second crew member.
+    /// `CM2`, the second crew member.
     SecondCrewMember(Text),
-    /// GTY, the glider type.
+    /// `GTY`, the glider type.
     GliderType(Text),
-    /// GID, the glider registration.
+    /// `GID`, the glider registration.
     GliderId(Text),
-    /// CID, the competition ID.
+    /// `CID`, the competition ID.
     CompetitionId(Text),
-    /// CCL, the competition class.
+    /// `CCL`, the competition class.
     CompetitionClass(Text),
-    /// FTY, the flight recorder type.
+    /// `FTY`, the type of the flight recorder.
     RecorderType(Text),
-    /// RFW, the firmware version.
+    /// `RFW`, the firmware version of the flight recorder.
     FirmwareVersion(Text),
-    /// RHW, the hardware version.
+    /// `RHW`, the hardware version of the flight recorder.
     HardwareVersion(Text),
-    /// GPS, the GNSS receiver.
+    /// `GPS`, the GNSS receiver.
     GnssReceiver(Text),
-    /// PRS, the pressure altitude sensor.
+    /// `PRS`, the sensor of the pressure altitude.
     PressureSensor(Text),
-    /// FRS, the flight recorder security, written when it is suspect.
+    /// `FRS`, the security of the flight recorder.
+    ///
+    /// The flight recorder writes this header when its security is suspect.
     RecorderSecurity(Text),
-    /// MOP, the means of propulsion sensor.
+    /// `MOP`, the means of propulsion sensor.
     PropulsionSensor(Text),
-    /// DTM, the geodetic datum.
+    /// `DTM`, the geodetic datum.
     GeodeticDatum(Text),
-    /// ALP, the altitude datum of the pressure altitude.
+    /// `ALP`, the datum of the pressure altitude.
     PressureAltitudeDatum(Text),
-    /// A code that has no variant.
+    /// A TLC without a variant of its own, as `code`, and the value after the
+    /// TLC and the friendly name, as `text`.
+    ///
+    /// The reader also gives this variant for a `DTE`, `TZN` or `FXA` value that
+    /// doesn't parse, when
+    /// [`Policy::allow_unparsable_known_headers()`](crate::Policy::allow_unparsable_known_headers)
+    /// allows it.
     Other { code: Tlc, text: Text },
 }
 
 impl HValue {
+    /// Creates an [`HValue::Other`].
+    ///
+    /// It doesn't check `code`. When `code` has a variant of its own, the
+    /// value reads back as that variant if `text` parses.
     pub fn other(code: Tlc, text: Text) -> HValue {
         HValue::Other { code, text }
     }
 
-    /// The code of the H record that holds this value.
+    /// Returns the TLC of the header that holds this value.
     pub fn code(&self) -> Tlc {
         match self {
             HValue::FlightDate(_) => Tlc::DTE,
@@ -174,7 +254,11 @@ impl HValue {
         }
     }
 
-    /// The text of a variant that holds text, [`HValue::Other`] included.
+    /// Returns the text of a variant that holds [`Text`], [`HValue::Other`]
+    /// included.
+    ///
+    /// It returns `None` for the `DTE`, `TZN`, `FXA` and `ALG` variants, even
+    /// when the `ALG` value is an [`AltitudeDatum::Other`] that holds text.
     pub fn text(&self) -> Option<&Text> {
         match self {
             HValue::Pilot(text)
@@ -200,8 +284,10 @@ impl HValue {
         }
     }
 
-    /// The variant for `code` read from `text`, or `text` back when it doesn't
-    /// parse. Trailing spaces don't count for DTE, TZN and FXA.
+    /// Reads the variant for `code` from `text`, or returns `text` when it
+    /// doesn't parse.
+    ///
+    /// Trailing spaces don't count for `DTE`, `TZN` and `FXA`.
     fn parse(code: Tlc, text: Text) -> Result<HValue, Text> {
         let trimmed = text.as_bytes().trim_ascii_end();
         let value = match code {
@@ -213,7 +299,7 @@ impl HValue {
         value.ok_or(text)
     }
 
-    /// The variant for a `code` whose value is any text.
+    /// Returns the variant for a `code` whose value can be any text.
     fn from_text(code: Tlc, text: Text) -> HValue {
         match code {
             Tlc::ALG => HValue::AltitudeDatum(AltitudeDatum::from_text(text)),
@@ -237,6 +323,9 @@ impl HValue {
     }
 
     /// Checks that the reader reads the written value back as this value.
+    ///
+    /// The errors are [`InvalidRecord::FlightDateYear`],
+    /// [`InvalidRecord::FlightNumber`] and [`InvalidRecord::TimeZoneOffset`].
     fn check(&self) -> Result<(), InvalidRecord> {
         match self {
             HValue::FlightDate(flight_date) => flight_date.check(),
@@ -247,6 +336,7 @@ impl HValue {
         }
     }
 
+    /// Writes the value, which [`HValue::check()`] accepted.
     fn write(&self, out: &mut impl io::Write) -> io::Result<()> {
         match self {
             HValue::FlightDate(flight_date) => flight_date.write(out),
@@ -261,15 +351,31 @@ impl HValue {
     }
 }
 
-/// The UTC date of a flight and the number of the flight on that day.
+/// The date of a flight and the number of the flight on that day, from the
+/// `DTE` [header](HRecord).
+///
+/// The `DTE` header is the `H` record with the [TLC](crate::Tlc) `DTE`.
+/// The line holds `DDMMYY` or `DDMMYY,NN`, such as `HFDTEDATE:240624,01`. A
+/// two-digit year stands for a year from 1993 to 2092.
+///
+/// The [`Reader`](crate::Reader) dates the timed records of the file from this
+/// date, see [`Timestamp`](crate::Timestamp).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FlightDate {
+    /// The UTC date of the flight.
+    ///
+    /// The writer rejects a year outside 1993 to 2092 with
+    /// [`InvalidRecord::FlightDateYear`].
     pub date: Date,
+    /// The number of the flight on that day, when the line holds one.
+    ///
+    /// The line holds 1 or 2 digits. The writer writes 2 digits and rejects a
+    /// number above 99 with [`InvalidRecord::FlightNumber`].
     pub flight_number: Option<u8>,
 }
 
 impl FlightDate {
-    /// The flight date of `DDMMYY` or `DDMMYY,NN`.
+    /// Reads a flight date from `DDMMYY` or `DDMMYY,NN`.
     fn parse(text: &[u8]) -> Option<FlightDate> {
         let (date, flight_number) = match text.split_at_checked(6)? {
             (date, []) => (date, None),
@@ -283,6 +389,7 @@ impl FlightDate {
         })
     }
 
+    /// Checks that the date and the flight number fit their fields.
     fn check(&self) -> Result<(), InvalidRecord> {
         if !has_two_digit_year(self.date) {
             return Err(InvalidRecord::FlightDateYear);
@@ -293,6 +400,7 @@ impl FlightDate {
         Ok(())
     }
 
+    /// Writes the flight date, which [`FlightDate::check()`] accepted.
     fn write(&self, out: &mut impl io::Write) -> io::Result<()> {
         write_date(out, self.date)?;
         match self.flight_number {
@@ -302,18 +410,33 @@ impl FlightDate {
     }
 }
 
-/// The datum of the GNSS altitude.
+/// The datum of the GNSS altitude, from the `ALG` [header](HRecord).
+///
+/// The `ALG` header is the `H` record with the [TLC](crate::Tlc) `ALG`. A
+/// datum is the reference surface that an altitude counts from. The flight
+/// recorder measures the [GNSS altitude](crate::BRecord::gnss_altitude) of
+/// each fix against this datum. The specification uses the WGS84 ellipsoid as
+/// the datum, and the `ALG` header can name another one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AltitudeDatum {
-    /// The WGS84 ellipsoid, read from `ELL` or `WGS84 ELLIPSOID` and written as
-    /// `ELL`.
+    /// The WGS84 ellipsoid.
+    ///
+    /// The reader reads it from `ELL` or `WGS84 ELLIPSOID`, and the writer
+    /// writes `ELL`.
     Ellipsoid,
-    /// The WGS84 geoid, approximately sea level, written as `GEO`.
+    /// The geoid, which is approximately mean sea level, written as `GEO`.
     Geoid,
+    /// Any other datum as text, such as `MSL`.
+    ///
+    /// Text that is `ELL`, `WGS84 ELLIPSOID` or `GEO` before trailing spaces
+    /// reads back as [`AltitudeDatum::Ellipsoid`] or [`AltitudeDatum::Geoid`].
     Other(Text),
 }
 
 impl AltitudeDatum {
+    /// Reads a datum from the value of an `ALG` header.
+    ///
+    /// Trailing spaces don't count.
     fn from_text(text: Text) -> AltitudeDatum {
         match text.as_bytes().trim_ascii_end() {
             b"ELL" | b"WGS84 ELLIPSOID" => AltitudeDatum::Ellipsoid,
@@ -322,6 +445,7 @@ impl AltitudeDatum {
         }
     }
 
+    /// Returns the text that the writer writes for the datum.
     fn as_bytes(&self) -> &[u8] {
         match self {
             AltitudeDatum::Ellipsoid => b"ELL",
@@ -331,7 +455,11 @@ impl AltitudeDatum {
     }
 }
 
-/// The source, friendly name, code and value text of an H record.
+/// Splits the bytes after the record letter into the source, the friendly
+/// name, the TLC and the value text.
+///
+/// The friendly name ends at the first `:`. Without a `:`, all bytes after
+/// the TLC are the value text.
 fn parse_fields(bytes: &Bytes) -> Option<(HSource, Option<Text>, Tlc, Text)> {
     let source = HSource::from_byte(*bytes.first()?)?;
     let code = Tlc::try_from(bytes.get(1..4)?).ok()?;
@@ -344,8 +472,10 @@ fn parse_fields(bytes: &Bytes) -> Option<(HSource, Option<Text>, Tlc, Text)> {
     Some((source, friendly_name, code, Text::from_bytes(text).ok()?))
 }
 
-/// The minutes of an optionally negative number of hours with up to 2
-/// decimals, unless they aren't a multiple of 15.
+/// Converts a `TZN` value in hours, with an optional `-` and up to 2 decimals,
+/// to minutes.
+///
+/// It returns `None` for an offset that isn't a multiple of 15 minutes.
 fn parse_time_zone_offset(text: &[u8]) -> Option<i16> {
     let (sign, text) = match text {
         [b'-', rest @ ..] => (-1, rest),
@@ -361,13 +491,16 @@ fn parse_time_zone_offset(text: &[u8]) -> Option<i16> {
         _ => return None,
     };
     let centihours = number::<i32>(hours)?.checked_mul(100)? + hundredths;
+    // 15 minutes are 25 hundredths of an hour.
     if centihours % 25 != 0 {
         return None;
     }
     i16::try_from(sign * centihours * 60 / 100).ok()
 }
 
-/// Writes the offset as hours with as few decimals as it needs, up to 2.
+/// Writes an offset in minutes as hours, with as few decimals as it needs.
+///
+/// A multiple of 15 minutes needs at most 2 decimals.
 fn write_time_zone_offset(minutes: i16, out: &mut impl io::Write) -> io::Result<()> {
     let sign = if minutes < 0 { "-" } else { "" };
     let centihours = i32::from(minutes).abs() * 100 / 60;

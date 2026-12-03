@@ -3,16 +3,24 @@ use std::time::Duration;
 use crate::date_time::NANOSECONDS_PER_DAY;
 use crate::{Date, LineErrorKind, Policy, Time, Timestamp, Violation};
 
-/// The date from the DTE line and the clock that B records advance.
+/// The state of a reader that dates timed records, as [`Timestamp`] describes.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Dating {
+    /// The date of the latest accepted `DTE` header, or `None` before the
+    /// first one.
     date: Option<Date>,
-    /// The nanoseconds of the latest B record since midnight of `date`.
+    /// The latest time of the fixes since the `DTE` header, in nanoseconds
+    /// since midnight at the start of `date`, or `None` before the first fix.
     clock: Option<i64>,
 }
 
 impl Dating {
-    /// Takes the date of a DTE line. After a B record, it resets the clock.
+    /// Takes the date of a `DTE` header and clears the clock.
+    ///
+    /// Until a fix follows the last accepted `DTE` header, a date that differs
+    /// from the date of that header is a [`Violation::ConflictingDate`]. After
+    /// a fix, the `DTE` header starts a new flight, so this method accepts any
+    /// date.
     pub(crate) fn set_date(&mut self, date: Date) -> Result<(), LineErrorKind> {
         if self.clock.is_none() && self.date.is_some_and(|current| current != date) {
             return Err(LineErrorKind::Policy(Violation::ConflictingDate));
@@ -22,7 +30,8 @@ impl Dating {
         Ok(())
     }
 
-    /// Dates a B record and advances the clock to it.
+    /// Dates a fix and moves the clock to it when the fix is later than the
+    /// clock.
     pub(crate) fn date_fix(
         &mut self,
         time: Time,
@@ -37,9 +46,12 @@ impl Dating {
 
     /// Dates a timed record against the clock without moving it.
     ///
-    /// The record lies within a day of the clock. Up to `rollover_after`
-    /// behind it, the record steps back, and otherwise it steps forward. Both
-    /// can cross midnight.
+    /// Without a `DTE` header, this is a [`Violation::TimedRecordBeforeDate`].
+    /// Without a clock, the record gets the time of day on the `DTE` date.
+    /// Otherwise the record lies within one day of the clock. A time of day
+    /// that is up to `rollover_after` behind the clock steps back, and a step
+    /// back above `max_backward_time_step` is a [`Violation::BackwardTimeStep`].
+    /// Any other time of day steps forward. Both steps can cross midnight.
     pub(crate) fn date(&self, time: Time, policy: &Policy) -> Result<Timestamp, LineErrorKind> {
         let date = self
             .date
@@ -52,6 +64,9 @@ impl Dating {
             });
         };
         let rollover_after = nanoseconds(policy.rollover_after).min(NANOSECONDS_PER_DAY);
+        // How far the time of day lies ahead of the clock, from zero to just
+        // below one day. A time equal to the clock stays a step of zero even
+        // when `rollover_after` is a full day.
         let forward = (time - clock).rem_euclid(NANOSECONDS_PER_DAY);
         let step = if forward == 0 || forward < NANOSECONDS_PER_DAY - rollover_after {
             forward
@@ -62,13 +77,15 @@ impl Dating {
             }
             -back
         };
-        // Only a crafted file of hundreds of thousands of fixes, each nearly
-        // half a day after the one before, runs 292 years past the DTE date.
+        // The sum overflows only 292 years past the `DTE` date. That takes a
+        // crafted file of more than a hundred thousand fixes, each many hours
+        // after the one before.
         let nanoseconds = clock.checked_add(step).ok_or(LineErrorKind::Malformed)?;
         Ok(Timestamp { date, nanoseconds })
     }
 }
 
+/// The nanoseconds of a duration, saturated at `i64::MAX`.
 fn nanoseconds(duration: Duration) -> i64 {
     i64::try_from(duration.as_nanos()).unwrap_or(i64::MAX)
 }

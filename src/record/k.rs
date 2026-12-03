@@ -6,18 +6,38 @@ use bytes::Bytes;
 use super::{parse_timed_extensions, write_timed_extensions};
 use crate::{ExtensionRecord, Extensions, LineErrorKind, Time, WriteError};
 
-/// The K record, which holds data that a recorder logs less often than fixes,
-/// as the last J record declares it.
+/// Data that a flight recorder writes less often than fixes, at one UTC time.
+///
+/// The `K` record ("Data needed less frequently than fixes") holds a time and
+/// [extensions](crate::Extensions). The last `J` record
+/// ([`Record::J`](crate::Record::J)) declares their
+/// [extension layout](crate::ExtensionRecord). A `K` record line looks like
+/// this, with the extensions from byte 8, counted from 1 at the `K`:
+///
+/// ```text
+/// K HHMMSS extensions
+/// ```
+///
+/// The spaces only make the fields easier to see. The line has no spaces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KRecord {
-    /// The UTC time of the data.
+    /// The UTC time of the data, in whole seconds.
+    ///
+    /// The [`Line::timestamp`](crate::Line::timestamp) of the record adds the
+    /// date.
     pub time: Time,
+    /// The extensions after the time, in the extension layout of the last
+    /// `J` record.
     pub extensions: Extensions,
 }
 
 impl KRecord {
-    /// The K record read from the bytes after the record letter, with the
+    /// Reads a `K` record from the bytes after the record letter, with the
     /// extensions that `layout` declares.
+    ///
+    /// A time that doesn't parse is [`LineErrorKind::Malformed`]. Extensions
+    /// that differ in length from `layout` are a violation, unless
+    /// `allow_length_mismatch` allows them.
     pub(crate) fn parse(
         bytes: &Bytes,
         layout: &Arc<ExtensionRecord>,
@@ -27,6 +47,11 @@ impl KRecord {
         Ok(KRecord { time, extensions })
     }
 
+    /// Writes the `K` record from its record letter to the end of its
+    /// extensions.
+    ///
+    /// A time with a fraction of a second is
+    /// [`InvalidRecord::FractionalSecond`](crate::InvalidRecord::FractionalSecond).
     pub(crate) fn write(&self, out: &mut impl io::Write) -> Result<(), WriteError> {
         write_timed_extensions(out, b'K', self.time, &self.extensions)
     }
