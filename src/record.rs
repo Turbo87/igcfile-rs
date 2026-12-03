@@ -147,3 +147,33 @@ fn write_time(out: &mut impl io::Write, time: Time) -> io::Result<()> {
     let (hour, minute, second) = (time.hour(), time.minute(), time.second());
     write!(out, "{hour:02}{minute:02}{second:02}")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::number;
+
+    #[test]
+    fn number_reads_digits_with_leading_zeros() {
+        assert_eq!(number::<u8>(b"0"), Some(0));
+        assert_eq!(number::<u32>(b"00467"), Some(467));
+        assert_eq!(number::<i16>(b"32767"), Some(32767));
+        assert_eq!(number::<usize>(b"12"), Some(12));
+    }
+
+    #[test]
+    fn number_rejects_bytes_other_than_digits() {
+        for digits in [&b""[..], b"+1", b"-1", b" 1", b"1 ", b"1a", b"\xff"] {
+            assert_eq!(number::<i32>(digits), None, "{digits:?}");
+        }
+    }
+
+    #[test]
+    fn number_rejects_values_beyond_the_type() {
+        assert_eq!(number::<u8>(b"255"), Some(255));
+        assert_eq!(number::<u8>(b"256"), None);
+        assert_eq!(number::<i8>(b"128"), None);
+        assert_eq!(number::<i16>(b"32768"), None);
+        assert_eq!(number::<u32>(b"99999999999999999999"), None);
+        assert_eq!(number::<u32>(b"00000000000000000000012"), Some(12));
+    }
+}
