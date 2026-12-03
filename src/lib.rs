@@ -1,7 +1,4 @@
-//! A reader and writer for IGC flight recorder files.
-//!
-//! The `jiff` and `time` features add conversions between the date and time
-//! types of this crate and those of the `jiff` and `time` crates.
+#![doc = include_str!("../README.md")]
 
 mod date_time;
 mod dating;
