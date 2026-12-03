@@ -40,7 +40,8 @@ fn untimed_line(number: usize, record: Record) -> Item {
     })
 }
 
-/// The line that dates the timed records of [`dated()`] input.
+/// The `DTE` header that [`dated()`] puts first, which dates the timed
+/// records after it on 2024-05-01.
 const DTE: &str = "HFDTE010524\r\n";
 
 fn dated(input: &str) -> String {
@@ -56,6 +57,7 @@ fn dte_line(number: usize) -> Item {
     )
 }
 
+/// The line of a timed record at `time` on the date of [`DTE`].
 fn timed_line(number: usize, record: Record, time: Time) -> Item {
     let date = Date::new(2024, 5, 1).unwrap();
     let seconds = (i64::from(time.hour()) * 60 + i64::from(time.minute())) * 60;
@@ -98,6 +100,8 @@ fn read_a(line: &str, policy: Policy) -> Vec<Item> {
     read(format!("{line}\r\n").as_bytes(), policy)
 }
 
+/// Asserts that `line` reads under `lenient()` as an `A` record with the given
+/// fields.
 #[track_caller]
 fn assert_lenient(
     line: &str,
@@ -115,8 +119,8 @@ fn assert_lenient(
     assert_eq!(lines, [a_line(1, record)], "{line}");
 }
 
-/// Asserts that `line` reads under `strict()` as an H record from the flight
-/// recorder.
+/// Asserts that `line` reads under `strict()` as an `H` record from the flight
+/// recorder with the given friendly name and value.
 #[track_caller]
 fn assert_h_value(line: &str, name: Option<&'static str>, value: HValue) {
     let lines = read(format!("{line}\r\n").as_bytes(), Policy::strict());
@@ -191,6 +195,8 @@ fn unknown_record_letters_are_malformed() {
 
 #[test]
 fn byte_order_marks_are_errors() {
+    // The UTF-8 byte order mark is above 0x7D. The lenient policy accepts such
+    // bytes, but 0xEF is then not a record letter.
     let input = b"\xef\xbb\xbfAXCSAAA\r\n";
     let outside = violation(1, Some(0xef), Violation::BytesOutsideCharset);
     assert_eq!(read(input, Policy::strict()), [outside]);
@@ -199,6 +205,7 @@ fn byte_order_marks_are_errors() {
 
 #[test]
 fn bytes_outside_the_charset_violate_strict() {
+    // The allowed bytes end at `}` (0x7D), so `~` is outside them too.
     let policy = Policy::strict().allow_misplaced_a_record(true);
     let lines = read(b"AXCSAAA-\xc4\r\nAXCSAAA-~\r\n", policy);
     let outside = |number| violation(number, Some(b'A'), Violation::BytesOutsideCharset);
@@ -482,6 +489,7 @@ fn negative_turnpoint_counts_violate_strict() {
 
 #[test]
 fn c_records_with_uncarried_minutes_violate_strict() {
+    // A minutes value of 60.000 belongs in the degrees.
     let input = b"C5260000N00659999ETP1\r\nC5159999N00060000WTP2\r\n";
     let uncarried = |number| violation(number, Some(b'C'), Violation::UncarriedMinutes);
     assert_eq!(read(input, Policy::strict()), [uncarried(1), uncarried(2)]);
@@ -569,6 +577,7 @@ fn reads_l_records() {
 
 #[test]
 fn nonstandard_l_record_sources_violate_strict() {
+    // SoaringSpot adds `LCU::` lines, whose source `CU:` is not a standard TLC.
     let input = b"LCU::HPPLTPILOT:Max\r\n";
     let nonstandard = violation(1, Some(b'L'), Violation::NonstandardCode);
     assert_eq!(read(input, Policy::strict()), [nonstandard]);
@@ -643,6 +652,7 @@ fn h_records_without_a_letter_source_and_a_standard_code_are_malformed() {
 
 #[test]
 fn reads_flight_dates() {
+    // Two-digit years cover 1993 to 2092.
     let name = Some("DATE");
     assert_h_value("HFDTE010524", None, flight_date(2024, 5, 1, None));
     assert_h_value(
@@ -809,6 +819,9 @@ fn b_records_with_misformatted_numbers_are_malformed() {
 
 #[test]
 fn b_records_with_a_non_digit_in_a_number_are_malformed() {
+    // Positions count from 0 in `FIX`. Positions 14 and 23 hold the
+    // hemispheres and 24 the fix validity. A `-` is a valid first byte of
+    // the pressure altitude at 25 and the GNSS altitude at 30.
     let letters = [14, 23, 24];
     let altitude_starts = [25, 30];
     for position in (1..FIX.len()).filter(|position| !letters.contains(position)) {
@@ -848,6 +861,7 @@ fn j_line(number: usize, entries: &[(Tlc, u8, u8)]) -> Item {
 
 #[test]
 fn reads_j_records_with_byte_positions_from_byte_8() {
+    // `K` record extensions follow the record letter and the time `HHMMSS`.
     let input = b"J020810WDI1115WVE\r\nJ00\r\n";
     let expected = [
         j_line(1, &[(Tlc::WDI, 0, 3), (Tlc::WVE, 3, 5)]),
@@ -859,6 +873,8 @@ fn reads_j_records_with_byte_positions_from_byte_8() {
 
 #[test]
 fn reads_wide_j_record_ranges_from_byte_8_by_the_count() {
+    // Positions above byte 99 have 3 digits. The length of the ranges,
+    // compared with the count, tells how many do.
     let input = b"J0108100ABC\r\nJ01101101ABC\r\nJ0208100ABC101103DEF\r\n";
     let (abc, def) = (Tlc::new(*b"ABC"), Tlc::new(*b"DEF"));
     let expected = [
@@ -885,12 +901,14 @@ fn reads_m_records_with_byte_positions_from_byte_8() {
     };
     let expected = [m_line(1, &entries), m_line(2, &[])];
     assert_eq!(read(input, Policy::lenient()), expected);
+    // The end byte 105 of `DEF` has 3 digits.
     let three_digits = violation(1, Some(b'M'), Violation::ThreeDigitBytePositions);
     assert_eq!(read(input, Policy::strict())[0], three_digits);
 }
 
 #[test]
 fn j_records_break_the_same_settings_as_i_records() {
+    // The lines have a gap, a duplicate TLC and 3-digit byte positions.
     let input = b"J010911WDI\r\nJ020810WDI1113WDI\r\nJ020857ABC58117DEF\r\n";
     let violations = [
         Violation::ExtensionGaps,
@@ -917,6 +935,7 @@ fn j_records_break_the_same_settings_as_i_records() {
 
 #[test]
 fn reads_i_records() {
+    // A TLC can start with a digit, and trailing spaces don't count.
     let input = b"I033638FXA3941ENL4246TAS\r\nI00\r\nI0136381AB  \r\n";
     let entries = [(Tlc::FXA, 0, 3), (Tlc::ENL, 3, 3), (Tlc::TAS, 6, 5)];
     let digit_code = [(Tlc::new(*b"1AB"), 0, 3)];
@@ -951,6 +970,7 @@ fn malformed_i_records_are_malformed_in_both_presets() {
 
 #[test]
 fn i_records_with_gaps_violate_strict() {
+    // A first extension that starts after byte 36 also leaves a gap.
     let input = b"I023638FXA4042ENL\r\nI013739FXA\r\n";
     let gaps = violation(1, Some(b'I'), Violation::ExtensionGaps);
     let first_gap = violation(2, Some(b'I'), Violation::ExtensionGaps);
@@ -970,6 +990,8 @@ fn i_records_whose_count_doesnt_fit_are_malformed_in_both_presets() {
 
 #[test]
 fn the_count_tells_which_byte_positions_have_3_digits() {
+    // An entry takes 7 bytes with 2-digit positions. Each extra byte gives
+    // one more 3-digit position, counted from the end.
     let input = b"I023697ABC98100DEF\r\nI0136100ABC\r\n";
     let (abc, def) = (Tlc::new(*b"ABC"), Tlc::new(*b"DEF"));
     let expected = [
@@ -1009,6 +1031,7 @@ fn each_i_record_setting_allows_only_its_deviation() {
         Policy::strict().allow_duplicate_extension_codes(true),
         Policy::strict().allow_three_digit_byte_positions(true),
     ];
+    // Each line breaks only the setting at the same index.
     for (allowed, policy) in settings.into_iter().enumerate() {
         let lines = read(input, policy);
         for (index, line) in lines.iter().enumerate() {
@@ -1021,12 +1044,16 @@ fn each_i_record_setting_allows_only_its_deviation() {
     }
 }
 
+/// A `B` record line of 35 bytes, the record letter and the basic data
+/// without extensions, so extensions start at byte 36.
 const FIX: &str = "B1101355206343N00006198WA0058700558";
 
+/// The extension layout of the TLCs with the given widths, back to back.
 fn layout(entries: &[(Tlc, u8)]) -> Arc<ExtensionRecord> {
     Arc::new(ExtensionRecord::contiguous(entries.iter().copied()).unwrap())
 }
 
+/// The line of the fix in [`FIX`] with the given extensions.
 fn extended_b_line(number: usize, extensions: Extensions) -> Item {
     let record = BRecord {
         time: Time::new(11, 1, 35).unwrap(),
@@ -1075,6 +1102,8 @@ fn i_records_with_errors_leave_the_previous_layout_active() {
 
 #[test]
 fn extension_length_mismatches_violate_strict() {
+    // Before the `I` record, the layout is empty, so any extension byte is a
+    // mismatch.
     let input = dated(&format!("{FIX}X\r\nI013638FXA\r\n{FIX}01\r\n{FIX}0123\r\n"));
     let mismatch = |number| violation(number, Some(b'B'), Violation::ExtensionLengthMismatch);
     let lines = read(input.as_bytes(), Policy::strict());
@@ -1107,6 +1136,7 @@ fn k_line(number: usize, extensions: Extensions) -> Item {
 
 #[test]
 fn reads_k_record_extensions_as_the_last_j_record_declares_them() {
+    // The `I` record does not change the layout of `K` records.
     let input = dated("K110135\r\nI013638FXA\r\nJ010810WDI\r\nK110135270\r\n");
     let wind = layout(&[(Tlc::WDI, 3)]);
     let extensions = Extensions::new(wind.clone(), &b"270"[..]).unwrap();
@@ -1141,6 +1171,7 @@ fn n_line(number: usize, extensions: Extensions) -> Item {
 
 #[test]
 fn reads_n_record_extensions_as_the_last_m_record_declares_them() {
+    // The `J` record does not change the layout of `N` records.
     let input = dated("N110135\r\nJ010810WDI\r\nM010810RPM\r\nN110135270\r\n");
     let wind = layout(&[(Tlc::WDI, 3)]);
     let engine = layout(&[(Tlc::new(*b"RPM"), 3)]);

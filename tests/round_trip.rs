@@ -20,8 +20,8 @@ fn text(pattern: &str) -> impl Strategy<Value = Text> {
 }
 
 fn a_record() -> impl Strategy<Value = Record> {
-    // The best-effort rules read a serial ending with `FLIGHT` and extra data
-    // starting with a digit as a flight number.
+    // The reader reads a serial that ends with `FLIGHT`, followed by extra data
+    // that starts with a digit, as a flight number.
     let serial = text("[A-Za-z0-9]{1,40}");
     let serial = serial.prop_filter("no FLIGHT suffix", |serial| {
         !serial.as_bytes().ends_with(b"FLIGHT")
@@ -59,7 +59,7 @@ fn h_value() -> impl Strategy<Value = HValue> {
     let empty = Text::from_static("");
     let text_codes = variants.map(|variant| variant(empty.clone()).code());
     let typed_codes = [Tlc::DTE, Tlc::TZN, Tlc::FXA, Tlc::ALG];
-    // An `Other` with the code of a variant reads back as that variant.
+    // An `HValue::other()` with the TLC of a variant reads back as that variant.
     let code = tlc().prop_filter("code without a variant", move |code| {
         !text_codes.contains(code) && !typed_codes.contains(code)
     });
@@ -81,6 +81,7 @@ fn typed_h_value() -> impl Strategy<Value = HValue> {
         date,
         flight_number,
     });
+    // The reader reads `TZN` only in quarter hours.
     let quarters = i16::MIN / 15..=i16::MAX / 15;
     let offset = quarters.prop_map(|quarters| HValue::TimeZoneOffset(quarters * 15));
     let accuracy = any::<u16>().prop_map(HValue::FixAccuracy);
@@ -89,7 +90,8 @@ fn typed_h_value() -> impl Strategy<Value = HValue> {
 }
 
 fn altitude_datum() -> impl Strategy<Value = HValue> {
-    // Without a friendly name, the first `:` of the value would end one.
+    // Without a friendly name, the reader would read the text before a `:` as
+    // one. `ELL`, `GEO` and `WGS84 ELLIPSOID` read back as the named datums.
     let other = text("[ -9;-}]{0,20}").prop_filter("no named datum", |text| {
         let datum = text.as_bytes().trim_ascii_end();
         !matches!(datum, b"ELL" | b"GEO" | b"WGS84 ELLIPSOID")
@@ -110,7 +112,8 @@ fn h_record() -> impl Strategy<Value = Record> {
     ];
     let friendly_name = proptest::option::of(text("[ -9;-}]{0,20}"));
     let fields = (source, friendly_name, h_value());
-    // Without a friendly name, the first `:` of the value would end one.
+    // Without a friendly name, the reader would read the text before a `:` as
+    // one.
     let fields = fields.prop_filter("`:` without a friendly name", |(_, name, value)| {
         let text = value.text().map_or(&b""[..], Text::as_bytes);
         name.is_some() || !text.contains(&b':')
@@ -123,7 +126,9 @@ fn time() -> impl Strategy<Value = Time> {
     time.prop_map(|(hour, minute, second)| Time::new(hour, minute, second).unwrap())
 }
 
-/// A date that a two-digit year can hold.
+/// A date from 1993 to 2092, which a two-digit year holds.
+///
+/// Days up to 28 exist in every month.
 fn two_digit_year_date() -> impl Strategy<Value = Date> {
     (1993u16..2093, 1u8..=12, 1u8..=28)
         .prop_map(|(year, month, day)| Date::new(year, month, day).unwrap())
@@ -169,7 +174,7 @@ fn d_record() -> impl Strategy<Value = Record> {
     })
 }
 
-/// Raw bytes that a line can hold.
+/// Bytes without control bytes, which a line can hold.
 fn raw_bytes() -> impl Strategy<Value = Bytes> {
     proptest::collection::vec(0x20u8..=0xff, 0..24).prop_map(Bytes::from)
 }
@@ -192,14 +197,17 @@ fn f_record() -> impl Strategy<Value = Record> {
 fn l_record() -> impl Strategy<Value = Record> {
     let source = "[!-~]{3}".prop_map(|code| Tlc::new_lenient(code.as_bytes()).unwrap());
     let with_source = (source.prop_map(Some), text("[ -}]{0,40}"));
-    // Text that doesn't start with a code, which would read back as a source.
+    // At most two bytes come before a space, so the first three bytes never
+    // form a TLC that would read back as the source.
     let without_source = (Just(None), text("[!-}]{0,2}( [ -}]{0,40})?"));
     prop_oneof![with_source, without_source]
         .prop_map(|(source, text)| Record::L(LRecord { source, text }))
 }
 
-/// A coordinate in degrees from a whole number of thousandths of a minute, as
-/// the reader computes it, so that it reads back exactly.
+/// A coordinate in degrees from a whole number of thousandths of a minute.
+///
+/// The reader computes coordinates the same way, so the value reads back
+/// exactly.
 fn coordinate(max_degrees: u32) -> impl Strategy<Value = f64> {
     let thousandths = 0..=max_degrees * 60_000;
     (any::<bool>(), thousandths).prop_map(|(negative, thousandths)| {
@@ -208,7 +216,7 @@ fn coordinate(max_degrees: u32) -> impl Strategy<Value = f64> {
     })
 }
 
-/// A B record without extensions.
+/// A fix without extensions.
 fn fix() -> impl Strategy<Value = BRecord> {
     let position = (coordinate(90), coordinate(180), any::<bool>());
     let altitudes = (-9999i16.., -9999i16..);
@@ -225,8 +233,9 @@ fn fix() -> impl Strategy<Value = BRecord> {
     })
 }
 
-/// Extensions that `layout` declares, some of them with a length that
-/// differs from it.
+/// Extensions for `layout`, some of them with a length that differs from it.
+///
+/// `LAD`, `LOD` and `TDS` values are digits, as `Extensions` requires.
 fn extensions(layout: Arc<ExtensionRecord>) -> impl Strategy<Value = Extensions> {
     let last_entry = layout.entries().last();
     let length = last_entry.map_or(0, |entry| {
@@ -243,7 +252,7 @@ fn extensions(layout: Arc<ExtensionRecord>) -> impl Strategy<Value = Extensions>
     })
 }
 
-/// An I record and B records whose extensions it declares.
+/// An `I` record and fixes whose extensions it declares.
 fn extended_fixes() -> impl Strategy<Value = Vec<Record>> {
     layout().prop_flat_map(|layout| {
         let fixes = proptest::collection::vec((fix(), extensions(layout.clone())), 1..3);
@@ -256,7 +265,7 @@ fn extended_fixes() -> impl Strategy<Value = Vec<Record>> {
     })
 }
 
-/// A J or M record and K or N records whose extensions it declares.
+/// A `J` or `M` record and `K` or `N` records whose extensions it declares.
 fn extended_data(
     declare: fn(Arc<ExtensionRecord>) -> Record,
     record: fn(Time, Extensions) -> Record,
@@ -272,7 +281,8 @@ fn extended_data(
     })
 }
 
-/// The bytes with those of LAD, LOD and TDS values replaced by `digits`.
+/// `bytes` with the bytes of the `LAD`, `LOD` and `TDS` entries replaced by the
+/// bytes of `digits` at the same positions, as far as `bytes` reaches.
 fn with_digits(layout: &ExtensionRecord, mut bytes: Vec<u8>, digits: &[u8]) -> Vec<u8> {
     for entry in layout.entries() {
         if [Tlc::LAD, Tlc::LOD, Tlc::TDS].contains(&entry.code) {
@@ -284,9 +294,11 @@ fn with_digits(layout: &ExtensionRecord, mut bytes: Vec<u8>, digits: &[u8]) -> V
     bytes
 }
 
-/// A layout whose entries leave gaps and reach beyond byte 99, which
-/// needs 3-digit byte positions. Wide entries and gaps test that the reader
-/// splits such positions correctly.
+/// A layout with gaps, wide entries and byte positions above 99.
+///
+/// Positions above 99 have 3 digits, and a TLC can start with digits. Together
+/// they test how the reader splits an `I`, `J` or `M` record into positions
+/// and TLCs. The strategy drops layouts with an offset above 255.
 fn layout() -> impl Strategy<Value = Arc<ExtensionRecord>> {
     let gap = prop_oneof![4 => 0u8..3, 1 => 0u8..=100];
     let width = prop_oneof![4 => 1u8..=40, 1 => 1u8..=255];
@@ -329,7 +341,7 @@ fn record() -> impl Strategy<Value = Record> {
     ]
 }
 
-/// The DTE line that dates the timed records after it.
+/// The `DTE` header that gives the date of the timed records after it.
 fn dte() -> Record {
     let date = Date::new(2024, 5, 1).unwrap();
     let flight_date = FlightDate {
@@ -341,6 +353,7 @@ fn dte() -> Record {
 }
 
 fn records() -> impl Strategy<Value = Vec<Record>> {
+    // Even the lenient policy rejects a timed record before the `DTE` header.
     let record = record().prop_map(|record| match record {
         Record::B(_) | Record::E(_) | Record::F(_) => vec![dte(), record],
         record => vec![record],
@@ -381,6 +394,8 @@ fn write(records: &[Record]) -> Vec<u8> {
 proptest! {
     #[test]
     fn reading_what_the_writer_wrote_gives_back_the_records(records in records()) {
+        // The records include deviations from the specification, such as gaps
+        // in a layout, which only the lenient policy accepts.
         let reader = Reader::new(write(&records), Policy::lenient());
         let read: Vec<_> = reader.map(|line| line.unwrap().record).collect();
         prop_assert_eq!(read, records);

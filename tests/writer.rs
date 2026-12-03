@@ -33,8 +33,8 @@ fn write(record: &Record) -> Vec<u8> {
     writer.into_inner()
 }
 
-/// The error for a record that the writer rejects, after checking that it
-/// wrote nothing of it.
+/// The error of a new writer for `record`, after asserting that the writer
+/// wrote no byte of the record.
 #[track_caller]
 fn rejection(record: &Record) -> WriteError {
     let mut writer = Writer::new(Vec::new());
@@ -117,11 +117,13 @@ fn declaration_record() -> TaskDeclaration {
 
 #[test]
 fn writes_c_records_with_crlf() {
+    // Without a flight date, the declaration holds `000000` in its place.
     let declaration = CRecord::Declaration(declaration_record());
     assert_eq!(
         write(&Record::C(declaration)),
         b"C100126014109000000000701Task 1\r\n"
     );
+    // Real files hold negative turnpoint counts, so the writer keeps them.
     let negative = CRecord::Declaration(TaskDeclaration {
         turnpoints: -2,
         ..declaration_record()
@@ -145,6 +147,8 @@ fn writes_c_records_with_crlf() {
 
 #[test]
 fn rejects_c_records_that_the_line_cant_hold() {
+    // A two-digit year holds 1993 to 2092. The task number has 4 digits and
+    // the turnpoint count 2, which leaves one byte for the digit after a minus.
     let cases = [
         (
             TaskDeclaration {
@@ -240,6 +244,7 @@ fn writes_l_records_with_crlf() {
     let source = Some(Tlc::new_lenient(b"CU:").unwrap());
     let text = Text::from_static(":HPPLTPILOT:Max");
     let record = Record::L(LRecord { source, text });
+    // SoaringSpot writes such lines, with the source `CU:`.
     assert_eq!(write(&record), b"LCU::HPPLTPILOT:Max\r\n");
 }
 
@@ -253,6 +258,7 @@ fn writes_l_records_without_a_source() {
     };
     assert_eq!(write(&record("   FlyChart")), b"L   FlyChart\r\n");
     assert_eq!(write(&record("CU")), b"LCU\r\n");
+    // Text whose first three bytes form a TLC would read back as the source.
     let source = InvalidRecord::LRecordSource;
     assert_matches!(rejection(&record("XCSa b")), WriteError::Invalid(error) if error == source);
     assert_matches!(rejection(&record("CU:")), WriteError::Invalid(error) if error == source);
@@ -284,6 +290,8 @@ fn rejects_friendly_names_with_a_colon() {
 
 #[test]
 fn rejects_nonstandard_sources_that_read_back_differently() {
+    // `F` and `O` read back as the standard sources. The reader reads no
+    // source from a byte that isn't an uppercase letter.
     let pilot = HValue::Pilot(Text::from_static("Max"));
     let record = |byte| h_record(HSource::Nonstandard(byte), None, pilot.clone());
     let source = InvalidRecord::HRecordSource;
@@ -312,6 +320,8 @@ fn writes_typed_h_values_canonically() {
         write_value(flight_date(1999, Some(1))),
         b"HFDTE010599,01\r\n"
     );
+    // `TZN` holds hours with as few decimals as they need, from an offset in
+    // minutes.
     assert_eq!(write_value(HValue::TimeZoneOffset(120)), b"HFTZN2\r\n");
     assert_eq!(write_value(HValue::TimeZoneOffset(-330)), b"HFTZN-5.5\r\n");
     assert_eq!(write_value(HValue::TimeZoneOffset(345)), b"HFTZN5.75\r\n");
@@ -340,6 +350,8 @@ fn keeps_the_friendly_name_of_typed_h_values() {
 #[test]
 fn rejects_typed_h_values_that_the_reader_would_read_differently() {
     let record = |value| h_record(HSource::FlightRecorder, None, value);
+    // A two-digit year holds 1993 to 2092, a flight number 2 digits, and the
+    // reader reads `TZN` only in quarter hours.
     let year = InvalidRecord::FlightDateYear;
     let rejected = rejection(&record(flight_date(1992, None)));
     assert_matches!(rejected, WriteError::Invalid(error) if error == year);
@@ -370,6 +382,8 @@ fn writes_b_records() {
     let record = b_record((52.0 * 60_000.0 + 6_343.0) / 60_000.0, -6_198.0 / 60_000.0);
     let line = b"B1101355206343N00006198WA0058700558\r\n";
     assert_eq!(write(&Record::B(record)), line);
+    // A fix with the fix validity `V` and negative altitudes. -9999 is the
+    // lowest that 5 bytes hold.
     let record = BRecord {
         time: Time::new(23, 59, 59).unwrap(),
         valid: false,
@@ -383,9 +397,11 @@ fn writes_b_records() {
 
 #[test]
 fn rounds_coordinates_once_to_thousandths_of_a_minute() {
+    // Rounding carries into the degrees rather than writing 60 minutes.
     let record = b_record(0.999_999_999, -179.999_999_9);
     let line = b"B1101350100000N18000000WA0058700558\r\n";
     assert_eq!(write(&Record::B(record)), line);
+    // A negative value that rounds to zero keeps its hemisphere.
     let record = b_record(-0.000_000_1, 0.000_008_4);
     let line = b"B1101350000000S00000001EA0058700558\r\n";
     assert_eq!(write(&Record::B(record)), line);
@@ -441,6 +457,8 @@ fn j_record(entries: &[(&[u8; 3], u8, u8)]) -> Record {
 
 #[test]
 fn writes_m_records_with_byte_positions_from_byte_8() {
+    // The record letter and the time of an `N` record take bytes 1 to 7, so
+    // offset 0 is byte 8.
     let Record::I(layout) = i_record(&[(b"ABC", 0, 3), (b"DEF", 3, 95)]) else {
         unreachable!()
     };
@@ -449,6 +467,8 @@ fn writes_m_records_with_byte_positions_from_byte_8() {
 
 #[test]
 fn writes_j_records_with_byte_positions_from_byte_8() {
+    // The record letter and the time of a `K` record take bytes 1 to 7, so
+    // offset 0 is byte 8.
     let record = j_record(&[(b"WDI", 0, 3), (b"WVE", 3, 5)]);
     assert_eq!(write(&record), b"J020810WDI1115WVE\r\n");
     let record = j_record(&[(b"ABC", 0, 50), (b"DEF", 50, 60)]);
@@ -467,15 +487,20 @@ fn writes_j_records_with_wide_ranges_from_byte_8() {
 
 #[test]
 fn writes_i_records_with_one_based_byte_positions() {
+    // The basic data of a fix takes bytes 1 to 35, so offset 0 is byte 36.
     let record = i_record(&[(b"FXA", 0, 3), (b"ENL", 3, 3)]);
     assert_eq!(write(&record), b"I023638FXA3941ENL\r\n");
     assert_eq!(write(&i_record(&[])), b"I00\r\n");
+    // The writer keeps gaps and duplicate TLCs, which a strict reader rejects.
     let record = i_record(&[(b"FXA", 1, 3), (b"FXA", 5, 3)]);
     assert_eq!(write(&record), b"I023739FXA4143FXA\r\n");
 }
 
 #[test]
 fn writes_byte_positions_above_99_with_three_digits() {
+    // The specification gives a byte position 2 digits. LXNAV flight recorders
+    // write 3 above 99, which a reader accepts through
+    // `Policy::allow_three_digit_byte_positions()`.
     let record = i_record(&[(b"ABC", 0, 62), (b"DEF", 62, 3), (b"GHI", 65, 3)]);
     assert_eq!(write(&record), b"I033697ABC98100DEF101103GHI\r\n");
 }
@@ -494,6 +519,8 @@ fn writes_b_record_extensions_as_they_are() {
     writer.write(&Record::I(layout.clone())).unwrap();
     let extensions = Extensions::new(layout, &b"012"[..]).unwrap();
     writer.write(&extended_b_record(extensions)).unwrap();
+    // An equal layout in another `Arc` matches the `I` record. The writer writes
+    // bytes of a length that differs from the layout unchanged.
     let equal = Arc::new(ExtensionRecord::contiguous([(Tlc::FXA, 3)]).unwrap());
     let mismatch = Extensions::new_lenient(equal, &b"0?"[..]).unwrap();
     writer.write(&extended_b_record(mismatch)).unwrap();
@@ -505,6 +532,7 @@ fn writes_b_record_extensions_as_they_are() {
 fn rejects_b_record_extensions_that_the_last_i_record_doesnt_declare() {
     let layout = Arc::new(ExtensionRecord::contiguous([(Tlc::FXA, 3)]).unwrap());
     let extensions = Extensions::new(layout.clone(), &b"012"[..]).unwrap();
+    // Before the first `I` record, `B` records must have the empty layout.
     let undeclared = InvalidRecord::ExtensionLayoutMismatch;
     let rejected = rejection(&extended_b_record(extensions));
     assert_matches!(rejected, WriteError::Invalid(error) if error == undeclared);
@@ -541,6 +569,7 @@ fn rejects_k_record_extensions_that_the_last_j_record_doesnt_declare() {
     let extensions = Extensions::new(layout.clone(), &b"270"[..]).unwrap();
     let record = k_record(Time::new(11, 1, 35).unwrap(), extensions);
     let undeclared = InvalidRecord::ExtensionLayoutMismatch;
+    // An `I` record declares the extensions of `B` records only.
     let mut writer = Writer::new(Vec::new());
     writer.write(&Record::I(layout)).unwrap();
     let error = writer.write(&record);
@@ -569,6 +598,7 @@ fn rejects_n_record_extensions_that_the_last_m_record_doesnt_declare() {
     let extensions = Extensions::new(layout.clone(), &b"270"[..]).unwrap();
     let record = n_record(Time::new(11, 1, 35).unwrap(), extensions);
     let undeclared = InvalidRecord::ExtensionLayoutMismatch;
+    // A `J` record declares the extensions of `K` records only.
     let mut writer = Writer::new(Vec::new());
     writer.write(&Record::J(layout)).unwrap();
     let error = writer.write(&record);

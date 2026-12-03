@@ -41,6 +41,7 @@ fn timestamps_add_their_nanoseconds_to_midnight_utc() {
 
 #[test]
 fn timestamps_beyond_the_range_of_jiff_dont_convert() {
+    // Midnight after 9999-12-31 is in year 10000.
     let date = Date::new(9999, 12, 31).unwrap();
     let timestamp = Timestamp {
         date,

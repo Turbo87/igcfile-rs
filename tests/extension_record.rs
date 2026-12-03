@@ -8,6 +8,7 @@ fn entry(code: Tlc, offset: u8, width: u8) -> ExtensionEntry {
     }
 }
 
+/// The results of the strict and the lenient constructor for the same entries.
 fn both(entries: &[ExtensionEntry]) -> [Result<ExtensionRecord, InvalidExtensionRecord>; 2] {
     [
         ExtensionRecord::new(entries.iter().copied()),
@@ -64,12 +65,16 @@ fn both_reject_empty_ranges() {
 fn both_reject_ranges_that_overlap_or_are_out_of_order() {
     let overlap = [entry(Tlc::FXA, 0, 3), entry(Tlc::ENL, 2, 3)];
     assert_both_reject(&overlap, InvalidExtensionRecord::Overlap);
+    // An entry that starts before the end of the entry before it is an overlap,
+    // even when it lies wholly before that entry.
     let out_of_order = [entry(Tlc::FXA, 3, 3), entry(Tlc::ENL, 0, 3)];
     assert_both_reject(&out_of_order, InvalidExtensionRecord::Overlap);
 }
 
 #[test]
 fn both_reject_more_entries_than_the_count_field_holds() {
+    // The count field of an `I`, `J` or `M` record has 2 digits. The TLCs
+    // `A00` to `A99` keep the 100 entries distinct.
     let code = |index: u8| Tlc::try_from([b'A', b'0' + index / 10, b'0' + index % 10]).unwrap();
     let entries: Vec<_> = (0..100).map(|index| entry(code(index), index, 1)).collect();
     assert_both_reject(&entries, InvalidExtensionRecord::TooManyEntries);
@@ -97,6 +102,7 @@ fn contiguous_rejects_what_new_rejects() {
 
 #[test]
 fn contiguous_rejects_offsets_above_255() {
+    // An offset is a `u8`, so an entry can start at 255 but not at 256.
     let record = ExtensionRecord::contiguous([(Tlc::FXA, 255), (Tlc::ENL, 1)]);
     assert_eq!(record.unwrap().entries()[1], entry(Tlc::ENL, 255, 1));
     let entries = [(Tlc::FXA, 255), (Tlc::ENL, 1), (Tlc::TAS, 1)];

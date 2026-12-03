@@ -2,7 +2,8 @@ use std::sync::Arc;
 
 use igcfile::{ExtensionEntry, ExtensionRecord, Extensions, InvalidExtensions, Tlc};
 
-/// FXA at offsets 0 to 2, a gap, ENL at 4 to 6 and FXA again at 7 and 8.
+/// A layout with a gap and a duplicate TLC: `FXA` at offsets 0 to 2, nothing
+/// at 3, `ENL` at 4 to 6 and `FXA` again at 7 and 8.
 fn layout() -> Arc<ExtensionRecord> {
     let entries = [(Tlc::FXA, 0, 3), (Tlc::ENL, 4, 3), (Tlc::FXA, 7, 2)];
     let entries = entries.map(|(code, offset, width)| ExtensionEntry {
@@ -16,6 +17,7 @@ fn layout() -> Arc<ExtensionRecord> {
 #[test]
 fn looks_up_values_by_code() {
     let extensions = Extensions::new(layout(), &b"012?345ab"[..]).unwrap();
+    // A lookup finds the first `FXA`, and iteration yields both.
     assert_eq!(extensions.get_bytes(Tlc::FXA), Some(&b"012"[..]));
     assert_eq!(extensions.get_bytes(Tlc::ENL), Some(&b"345"[..]));
     assert_eq!(extensions.get_bytes(Tlc::TAS), None);
@@ -36,6 +38,7 @@ fn only_new_lenient_accepts_a_length_that_differs_from_the_layout() {
         assert_eq!(extensions, Err(InvalidExtensions::LengthMismatch));
         let extensions = Extensions::new_lenient(layout(), bytes).unwrap();
         assert_eq!(extensions.as_bytes(), bytes);
+        // The positions of the extensions are unreliable, so nothing is found.
         assert_eq!(extensions.get_bytes(Tlc::FXA), None);
         assert_eq!(extensions.iter().count(), 0);
     }
@@ -57,6 +60,7 @@ fn default_has_an_empty_layout_and_no_bytes() {
 
 #[test]
 fn both_reject_lad_lod_and_tds_values_that_arent_all_digits() {
+    // `LAD`, `LOD` and `TDS` add digits to the coordinates and time of a fix.
     let entries = [(Tlc::LAD, 2), (Tlc::FXA, 3), (Tlc::LOD, 2), (Tlc::TDS, 1)];
     let layout = Arc::new(ExtensionRecord::contiguous(entries).unwrap());
     let not_digits = Err(InvalidExtensions::NotDigits);
@@ -65,7 +69,8 @@ fn both_reject_lad_lod_and_tds_values_that_arent_all_digits() {
         assert_eq!(Extensions::new_lenient(layout.clone(), bytes), not_digits);
     }
     assert!(Extensions::new(layout.clone(), &b"45???120"[..]).is_ok());
-    // The positions of a value are unreliable when the length differs.
+    // With a length that differs from the layout, the positions of the values
+    // are unreliable, so the digit check does not apply.
     assert!(Extensions::new_lenient(layout, &b"4????1200"[..]).is_ok());
 }
 

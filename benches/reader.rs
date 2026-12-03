@@ -1,4 +1,4 @@
-//! Compares reading whole files with `igcfile` and the `igc` crate.
+//! Compares how long `igcfile` and the `igc` crate take to read whole files.
 //!
 //! ```text
 //! cargo bench --bench reader
@@ -14,6 +14,8 @@ use crate::common::FILES;
 
 mod common;
 
+/// Reads each file with `igcfile` under the lenient and the strict policy,
+/// and with the `igc` crate.
 fn read(c: &mut Criterion) {
     for (name, content) in FILES {
         let mut group = c.benchmark_group(format!("read/{name}"));
@@ -33,8 +35,9 @@ fn read(c: &mut Criterion) {
 
         group.bench_function("igc", |b| {
             b.iter(|| {
-                // Real input first has to pass the UTF-8 check of `str`, as in
-                // `read_to_string()`.
+                // The `igc` crate reads a `str`. So real input first passes the
+                // UTF-8 check, as in `read_to_string()`, and the measurement
+                // includes it.
                 let content = str::from_utf8(black_box(&bytes)).unwrap();
                 for record in igc::parse_records(content) {
                     let _ = black_box(record);

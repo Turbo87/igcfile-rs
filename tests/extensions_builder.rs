@@ -5,11 +5,13 @@ use igcfile::{
     InvalidExtensionValue, MissingExtensionValue, Tlc,
 };
 
+/// A back-to-back layout of `entries`.
 fn layout(entries: &[(Tlc, u8)]) -> Arc<ExtensionRecord> {
     Arc::new(ExtensionRecord::contiguous(entries.iter().copied()).unwrap())
 }
 
-/// FXA at offsets 0 to 2, a gap, ENL at 4 to 6 and FXA again at 7 and 8.
+/// A layout with a gap and a duplicate TLC: `FXA` at offsets 0 to 2, nothing
+/// at 3, `ENL` at 4 to 6 and `FXA` again at 7 and 8.
 fn lenient_layout() -> Arc<ExtensionRecord> {
     let entries = [(Tlc::FXA, 0, 3), (Tlc::ENL, 4, 3), (Tlc::FXA, 7, 2)];
     let entries = entries.map(|(code, offset, width)| ExtensionEntry {
@@ -86,6 +88,8 @@ fn setting_rejects_undeclared_codes_and_fields_that_dont_fit() {
     assert_eq!(builder.set_bytes(Tlc::FXA, b"0\t1"), control);
     let value = Err(InvalidExtensionField::Value(InvalidExtensionValue));
     assert_eq!(builder.set::<FixAccuracy>(1000), value);
+    // `LAD` and `TDS` values must be digits, so they can't be unavailable
+    // either.
     let not_digits = Err(InvalidExtensionField::NotDigits);
     assert_eq!(builder.set_unavailable(Tlc::LAD), not_digits);
     assert_eq!(builder.set_bytes(Tlc::TDS, b"1-"), not_digits);
@@ -96,6 +100,7 @@ fn a_failed_set_leaves_the_code_unset() {
     let mut builder = Extensions::builder(lenient_layout());
     builder.set_unavailable(Tlc::FXA).unwrap();
     builder.set_bytes(Tlc::ENL, b"345").unwrap();
+    // The second `FXA` entry has 2 bytes, so 3 bytes don't fit every entry.
     let width = Err(InvalidExtensionField::WidthMismatch);
     assert_eq!(builder.set_bytes(Tlc::FXA, b"012"), width);
     assert_eq!(

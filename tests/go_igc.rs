@@ -4,13 +4,14 @@ use std::fs;
 use bytes::Bytes;
 use igcfile::{LineErrorKind, Policy, Reader};
 
-/// The record type of an error as text, or `blank` for a blank line.
+/// The record letter of a line error as escaped text, or `blank` for a blank
+/// line.
 fn record_type(record_type: Option<u8>) -> String {
     record_type.map_or("blank".into(), |byte| [byte].escape_ascii().to_string())
 }
 
-/// The errors of `strict()` grouped by record type and kind, and every error
-/// of `lenient()`.
+/// The line errors of `strict()` grouped by record type and kind, with their
+/// count and first line, and then every line error of `lenient()`.
 fn report(bytes: &Bytes) -> String {
     let mut groups: Vec<(Option<u8>, LineErrorKind, usize, usize)> = Vec::new();
     for error in Reader::new(bytes.clone(), Policy::strict()).filter_map(Result::err) {
@@ -40,6 +41,8 @@ fn report(bytes: &Bytes) -> String {
     report
 }
 
+/// Pins the line errors in each test file of
+/// [go-igc](https://github.com/twpayne/go-igc) in a snapshot.
 #[test]
 fn go_igc_files_read_with_the_expected_errors() {
     insta::glob!("go-igc/*.{igc,IGC}", |path| {

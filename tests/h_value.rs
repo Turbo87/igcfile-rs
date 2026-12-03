@@ -5,6 +5,7 @@ fn code_follows_from_the_variant() {
     let text = Text::from_static("Max");
     assert_eq!(HValue::Pilot(text.clone()).code(), Tlc::PLT);
     assert_eq!(HValue::PressureAltitudeDatum(text.clone()).code(), Tlc::ALP);
+    // `SIT` has no variant of its own.
     let code = Tlc::new(*b"SIT");
     assert_eq!(HValue::other(code, text).code(), code);
 }

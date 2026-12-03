@@ -1,7 +1,11 @@
-//! Parses an IGC file, or every `.igc` and `.igc.gz` file in a folder and its
-//! subfolders, and prints the line errors with a summary by record type and
-//! kind. Lines that start with a byte other than a record letter count as
-//! `other`.
+//! Reads an IGC file, or each `.igc` and `.igc.gz` file in a folder and its
+//! subfolders, and prints the line errors and a summary.
+//!
+//! The summary counts the line errors by record type and kind. A line that
+//! starts with a byte other than a record letter from `A` to `N` counts as
+//! `other`, and a blank line counts as `blank`. The example reads the files
+//! with `Policy::lenient()`, or with `Policy::strict()` when the arguments
+//! include `--strict`.
 //!
 //! ```text
 //! cargo run --release --example parse -- [--strict] [--quiet] PATH
@@ -84,8 +88,10 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Adds the path of a file, or the IGC files in a folder and its subfolders
-/// in sorted order.
+/// Adds `path` when it isn't a folder.
+///
+/// Otherwise adds the IGC files in the folder and its subfolders, sorted by
+/// path.
 fn collect_paths(path: &Path, paths: &mut Vec<PathBuf>) -> io::Result<()> {
     if !path.is_dir() {
         paths.push(path.to_owned());
@@ -105,12 +111,14 @@ fn collect_paths(path: &Path, paths: &mut Vec<PathBuf>) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether the name ends with `.igc` or `.igc.gz`, in upper or lower case.
 fn is_igc_file(path: &Path) -> bool {
     let name = path.to_string_lossy().to_ascii_lowercase();
     name.ends_with(".igc") || name.ends_with(".igc.gz")
 }
 
-/// The bytes of the file, decompressed when its name ends with `.gz`.
+/// The bytes of the file, decompressed with gzip when its name ends with
+/// `.gz` in upper or lower case.
 fn read(path: &Path) -> io::Result<Vec<u8>> {
     let bytes = fs::read(path)?;
     if !path.to_string_lossy().to_ascii_lowercase().ends_with(".gz") {
