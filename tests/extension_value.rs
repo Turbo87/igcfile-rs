@@ -147,7 +147,7 @@ fn decoded_values_encode_back_to_the_same_bytes() {
 }
 
 #[test]
-fn get_decodes_the_first_extension_with_the_code() {
+fn get_decodes_the_extension_with_the_tlc_of_the_value_type() {
     let entries = [(Tlc::FXA, 3), (Tlc::GSP, 5), (Tlc::OAT, 4)];
     let extensions = extensions_of(&entries, b"01212345-125");
     assert_eq!(extensions.get::<FixAccuracy>(), Some(12));

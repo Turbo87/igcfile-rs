@@ -473,8 +473,6 @@ fn writes_j_records_with_byte_positions_from_byte_8() {
     assert_eq!(write(&record), b"J020810WDI1115WVE\r\n");
     let record = j_record(&[(b"ABC", 0, 50), (b"DEF", 50, 60)]);
     assert_eq!(write(&record), b"J020857ABC58117DEF\r\n");
-    let record = j_record(&[(b"ABC", 92, 1)]);
-    assert_eq!(write(&record), b"J01100100ABC\r\n");
 }
 
 #[test]
@@ -483,6 +481,8 @@ fn writes_j_records_with_wide_ranges_from_byte_8() {
     assert_eq!(write(&record), b"J0108100ABC\r\n");
     let record = j_record(&[(b"ABC", 93, 1)]);
     assert_eq!(write(&record), b"J01101101ABC\r\n");
+    let record = j_record(&[(b"ABC", 92, 1)]);
+    assert_eq!(write(&record), b"J01100100ABC\r\n");
 }
 
 #[test]
@@ -604,6 +604,10 @@ fn rejects_n_record_extensions_that_the_last_m_record_doesnt_declare() {
     let error = writer.write(&record);
     assert_matches!(error, Err(WriteError::Invalid(error)) if error == undeclared);
     assert_eq!(writer.into_inner(), b"J010810RPM\r\n");
+}
+
+#[test]
+fn rejects_n_records_with_a_fraction_of_a_second() {
     let time = Time::new(11, 1, 35).unwrap().with_nanosecond(1).unwrap();
     let fraction = InvalidRecord::FractionalSecond;
     let rejected = rejection(&n_record(time, Extensions::default()));
