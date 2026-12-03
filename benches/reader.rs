@@ -10,16 +10,13 @@ use bytes::Bytes;
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use igcfile::{Policy, Reader};
 
-/// Files of the go-igc test suite in three sizes.
-const FILES: [(&str, &str); 3] = [
-    ("0050.igc", include_str!("../tests/go-igc/0050.igc")),
-    ("0010.igc", include_str!("../tests/go-igc/0010.igc")),
-    ("45bvafx1.igc", include_str!("../tests/go-igc/45bvafx1.igc")),
-];
+use crate::common::FILES;
+
+mod common;
 
 fn read(c: &mut Criterion) {
     for (name, content) in FILES {
-        let mut group = c.benchmark_group(name);
+        let mut group = c.benchmark_group(format!("read/{name}"));
         group.throughput(Throughput::Bytes(content.len() as u64));
 
         let bytes = Bytes::from_static(content.as_bytes());

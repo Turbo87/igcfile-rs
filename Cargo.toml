@@ -21,3 +21,7 @@ proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 [[bench]]
 name = "reader"
 harness = false
+
+[[bench]]
+name = "writer"
+harness = false
