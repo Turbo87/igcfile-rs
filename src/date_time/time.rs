@@ -13,7 +13,11 @@ impl From<Date> for time::Date {
 impl TryFrom<time::Date> for Date {
     type Error = InvalidDate;
 
-    /// Fails for a year before 0 or after 9999.
+    /// Converts a date of the time crate to a date with a year from 0 to 9999.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidDate`] for a year before 0 or after 9999.
     fn try_from(date: time::Date) -> Result<Date, InvalidDate> {
         let year = u16::try_from(date.year()).map_err(|_| InvalidDate)?;
         Date::new(year, u8::from(date.month()), date.day())
@@ -40,8 +44,13 @@ impl From<time::Time> for Time {
 impl TryFrom<Timestamp> for UtcDateTime {
     type Error = TimestampOutOfRange;
 
-    /// Fails for a point in time outside the range of time, which ends in
-    /// 9999 without its `large-dates` feature.
+    /// Converts a timestamp to a date and time of the time crate in UTC.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TimestampOutOfRange`] for a point in time outside the range
+    /// of the time crate. Without its `large-dates` feature, that range ends
+    /// in the year 9999.
     fn try_from(timestamp: Timestamp) -> Result<UtcDateTime, TimestampOutOfRange> {
         let midnight = UtcDateTime::new(timestamp.date.into(), time::Time::MIDNIGHT);
         let since_midnight = Duration::nanoseconds(timestamp.nanoseconds);

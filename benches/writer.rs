@@ -1,4 +1,4 @@
-//! Compares writing whole files with `igcfile` and the `igc` crate.
+//! Compares how long `igcfile` and the `igc` crate take to write whole files.
 //!
 //! ```text
 //! cargo bench --bench writer
@@ -14,6 +14,9 @@ use crate::common::FILES;
 
 mod common;
 
+/// Writes the records of each file with `igcfile` and with the `igc` crate.
+///
+/// Each crate reads the file once before the measurement starts.
 fn write(c: &mut Criterion) {
     for (name, content) in FILES {
         let mut group = c.benchmark_group(format!("write/{name}"));

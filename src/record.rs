@@ -36,29 +36,79 @@ pub use k::KRecord;
 pub use l::LRecord;
 pub use n::NRecord;
 
-/// A record of an IGC file, named by the letter that starts its line.
+/// One record of an IGC file.
+///
+/// An IGC file is the flight log that a flight recorder (FR) writes. Appendix A
+/// of the FAI *Technical Specification for IGC-approved GNSS Flight Recorders*
+/// defines the format. This crate follows the edition with amendment list AL10.
+///
+/// The file is text with one record on each line. The first byte of a line is
+/// the record letter, which gives the record type. The bytes after the record
+/// letter hold the fields of the record. Each variant of this enum is one
+/// record type, and its documentation starts with the official title of that
+/// type.
+///
+/// The [`A` record](ARecord) is on the first line. [`H` records](HRecord) and
+/// the [extension layouts](ExtensionRecord) of the `I`, `J` and `M` records
+/// come next. After them, the flight is a sequence of [fixes](BRecord), with
+/// other records between them. The [`Reader`](crate::Reader) returns a
+/// [`Violation::HeadersAfterFirstFix`](crate::Violation::HeadersAfterFirstFix)
+/// for an `A`, `H`, `I`, `J` or `M` record after the first fix, unless the
+/// [`Policy`](crate::Policy) allows it.
+///
+/// Read records with [`Reader`](crate::Reader) and write them with
+/// [`Writer`](crate::Writer).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Record {
+    /// FR identification: the flight recorder that wrote the file.
     A(ARecord),
+    /// Fix: the position and altitudes of the aircraft at one time.
     B(BRecord),
+    /// Task (pre-flight declaration): one line of the task that the pilot
+    /// declared before the flight.
     C(CRecord),
+    /// Differential GNSS: whether the fixes use corrections from a
+    /// differential GNSS (DGPS) station.
     D(DRecord),
+    /// Event: something that happened at one time, such as a pilot event.
     E(ERecord),
+    /// Satellite constellation: the satellites that the GNSS receiver uses.
     F(FRecord),
+    /// Security: one line of the security signature of the file.
     G(GRecord),
+    /// File header: one value about the flight, the crew, the glider or the
+    /// flight recorder.
     H(HRecord),
-    /// The declaration of the extensions of the B records that follow.
+    /// Additions to the fix (`B`) record: the extension layout of the `B`
+    /// records that follow.
+    ///
+    /// The [`Extensions`] of each `B` record that follows hold a clone of this
+    /// [`Arc`], so all of them share one layout.
     I(Arc<ExtensionRecord>),
-    /// The declaration of the extensions of the K records that follow.
+    /// Additions to the `K` record: the extension layout of the `K` records
+    /// that follow.
     J(Arc<ExtensionRecord>),
+    /// Data needed less frequently than fixes: the time and the extensions
+    /// that the last `J` record declares.
     K(KRecord),
+    /// Log book/comments: a comment, or data that the specification does not
+    /// define.
     L(LRecord),
-    /// The declaration of the extensions of the N records that follow.
+    /// Additions to the `N` record: the extension layout of the `N` records
+    /// that follow.
     M(Arc<ExtensionRecord>),
+    /// Data not signed by the security signature: the time and the extensions
+    /// that the last `M` record declares.
     N(NRecord),
 }
 
-/// The number that `digits` spell, or `None` unless they are all ASCII digits.
+/// Returns the decimal number that the ASCII digits in `digits` spell.
+///
+/// It accepts any number of leading zeros. It returns `None` when:
+///
+/// - `digits` is empty.
+/// - A byte is not an ASCII digit, such as a sign or a space.
+/// - The number does not fit in a `u64` or in `T`.
 pub fn number<T: TryFrom<u64>>(digits: &[u8]) -> Option<T> {
     if digits.is_empty() {
         return None;
@@ -74,14 +124,18 @@ pub fn number<T: TryFrom<u64>>(digits: &[u8]) -> Option<T> {
     T::try_from(value).ok()
 }
 
-/// The values of the bytes of a fixed-width field, unless a byte that
-/// `is_digit` marks isn't an ASCII digit. The values of unmarked bytes are
-/// meaningless.
+/// Returns the digit value, from 0 to 9, of each byte of a fixed-width field.
+///
+/// `is_digit[i]` is true when the byte at index `i`, from 0, must be an ASCII
+/// digit. Returns `None` when such a byte is not an ASCII digit. The values at
+/// the other indexes have no meaning, so the caller reads those bytes from
+/// `field` instead.
 #[inline(always)]
 fn digits<const N: usize>(field: &[u8; N], is_digit: &[bool; N]) -> Option<[u8; N]> {
-    // Without short-circuiting, and inlined into the caller, the check of a
-    // whole field compiles to vector instructions, which is faster than
-    // checking each number on its own. `<[u8; N]>::map()` prevents that.
+    // The `B` record parser checks all digits of its basic data with one call.
+    // With no early return, and inlined into the caller, the loops compile to
+    // vector instructions. This is faster than a check of each number on its
+    // own. `<[u8; N]>::map()` would prevent the vector instructions.
     let mut values = [0; N];
     for (value, byte) in values.iter_mut().zip(field) {
         *value = byte.wrapping_sub(b'0');
@@ -95,18 +149,28 @@ fn digits<const N: usize>(field: &[u8; N], is_digit: &[bool; N]) -> Option<[u8; 
     (!non_digits).then_some(values)
 }
 
-/// The number of the digit values that [`digits()`] returns, which are too
-/// few to overflow.
+/// Returns the decimal number of digit values from [`digits()`], most
+/// significant first.
+///
+/// Each value must be from 0 to 9. The callers pass at most 5 values, so the
+/// number fits in a `u32`. More than 9 values can overflow.
 fn value(digits: &[u8]) -> u32 {
     let value = |value, &digit| value * 10 + u32::from(digit);
     digits.iter().fold(0, value)
 }
 
-/// The first year that a two-digit year stands for, which reads `93` as 1993
-/// and `92` as 2092. The first IGC specification dates from 1993.
+/// The first year of the 100 years that a two-digit year stands for.
+///
+/// A two-digit year from `93` to `99` is in 1993 to 1999, and one from `00` to
+/// `92` is in 2000 to 2092. The first IGC specification dates from 1993, so no
+/// file needs an earlier year.
 const FIRST_YEAR: u16 = 1993;
 
-/// The date of a `DDMMYY` field.
+/// Returns the date of a `DDMMYY` field: day, month and two-digit year.
+///
+/// [`FIRST_YEAR`] gives the century of the year. Returns `None` when a byte is
+/// not an ASCII digit or the date does not exist, such as for `000000` or
+/// `310224`.
 fn parse_date(field: &[u8; 6]) -> Option<Date> {
     let [day, month, year] = [&field[..2], &field[2..4], &field[4..]].map(number::<u8>);
     let year = u16::from(year?);
@@ -114,32 +178,46 @@ fn parse_date(field: &[u8; 6]) -> Option<Date> {
     Date::new(century + year, month?, day?).ok()
 }
 
-/// Whether a `DDMMYY` field can hold the year of the date.
+/// Returns whether a `DDMMYY` field can hold the year of `date`, which is true
+/// for the years 1993 to 2092.
+///
+/// The writers check this before [`write_date()`], because a year outside this
+/// range would read back as a different year.
 fn has_two_digit_year(date: Date) -> bool {
     (FIRST_YEAR..FIRST_YEAR + 100).contains(&date.year())
 }
 
-/// Writes the `DDMMYY` field of a date for which [`has_two_digit_year()`]
-/// holds.
+/// Writes `date` as a `DDMMYY` field.
+///
+/// It writes only the last two digits of the year. The caller checks
+/// [`has_two_digit_year()`] first.
 fn write_date(out: &mut impl io::Write, date: Date) -> io::Result<()> {
     let year = date.year() % 100;
     write!(out, "{:02}{:02}{year:02}", date.day(), date.month())
 }
 
-/// The time of an `HHMMSS` field.
+/// Returns the time of an `HHMMSS` field, without a fraction of a second.
+///
+/// Returns `None` when a byte is not an ASCII digit, or when the hour is above
+/// 23, the minute above 59 or the second above 59.
 fn parse_time(field: &[u8; 6]) -> Option<Time> {
     time_of_digits(&digits(field, &[true; 6])?)
 }
 
-/// The time of the digit values of an `HHMMSS` field.
+/// Returns the time of the six digit values of an `HHMMSS` field, from
+/// [`digits()`].
+///
+/// Returns `None` for the same out-of-range values as [`parse_time()`].
 fn time_of_digits(digits: &[u8; 6]) -> Option<Time> {
     let [hour_tens, hour, minute_tens, minute, second_tens, second] = *digits;
     let (hour, minute) = (hour_tens * 10 + hour, minute_tens * 10 + minute);
     Time::new(hour, minute, second_tens * 10 + second).ok()
 }
 
-/// Fails for a time with a fraction of a second, which an `HHMMSS` field can't
-/// hold.
+/// Checks that `time` can be written as an `HHMMSS` field.
+///
+/// Returns [`InvalidRecord::FractionalSecond`] when `time` has a fraction of a
+/// second, which the field cannot hold.
 fn check_time(time: Time) -> Result<(), InvalidRecord> {
     if time.nanosecond() != 0 {
         return Err(InvalidRecord::FractionalSecond);
@@ -147,8 +225,11 @@ fn check_time(time: Time) -> Result<(), InvalidRecord> {
     Ok(())
 }
 
-/// Fails for raw bytes below 0x20, such as a CR or LF that would break the
-/// line.
+/// Checks that raw bytes, which no [`Text`](crate::Text) guards, can be
+/// written in a line.
+///
+/// Returns [`InvalidRecord::ControlBytes`] for a byte below 0x20. Such a byte,
+/// for example a CR or an LF, would break the line.
 fn check_raw_bytes(bytes: &[u8]) -> Result<(), InvalidRecord> {
     if bytes.iter().any(|&byte| byte < 0x20) {
         return Err(InvalidRecord::ControlBytes);
@@ -156,21 +237,34 @@ fn check_raw_bytes(bytes: &[u8]) -> Result<(), InvalidRecord> {
     Ok(())
 }
 
-/// The time and extensions of a K or N record, read from the bytes after the
-/// record letter with the extensions that `declaration` declares.
+/// Reads the time and the extensions of a `K` or `N` record.
+///
+/// `bytes` are the bytes after the record letter. The first 6 bytes are the
+/// `HHMMSS` time, and the extensions that `layout` declares follow them.
+///
+/// Returns [`LineErrorKind::Malformed`] when there are fewer than 6 bytes, the
+/// time is not valid or a `LAD`, `LOD` or `TDS` value is not digits. Returns a
+/// [`Violation::ExtensionLengthMismatch`](crate::Violation::ExtensionLengthMismatch)
+/// when the extensions differ in length from `layout`, unless
+/// `allow_length_mismatch` is true.
 fn parse_timed_extensions(
     bytes: &Bytes,
-    declaration: &Arc<ExtensionRecord>,
+    layout: &Arc<ExtensionRecord>,
     allow_length_mismatch: bool,
 ) -> Result<(Time, Extensions), LineErrorKind> {
     let time = bytes.first_chunk().and_then(parse_time);
     let time = time.ok_or(LineErrorKind::Malformed)?;
     let extensions = bytes.slice(6..);
-    let extensions = Extensions::parse(extensions, declaration, allow_length_mismatch)?;
+    let extensions = Extensions::parse(extensions, layout, allow_length_mismatch)?;
     Ok((time, extensions))
 }
 
-/// Writes a K or N record with its record letter.
+/// Writes a `K` or `N` record: the record `letter`, the `HHMMSS` time and the
+/// bytes of the extensions, without a line ending.
+///
+/// Returns [`InvalidRecord::FractionalSecond`] before it writes anything when
+/// `time` has a fraction of a second. It does not compare the extensions with
+/// the last `J` or `M` record. The [`Writer`](crate::Writer) does that.
 fn write_timed_extensions(
     out: &mut impl io::Write,
     letter: u8,
@@ -183,7 +277,10 @@ fn write_timed_extensions(
     Ok(out.write_all(extensions.as_bytes())?)
 }
 
-/// Writes the `HHMMSS` field of the time, without its fraction of a second.
+/// Writes `time` as an `HHMMSS` field.
+///
+/// It drops a fraction of a second without an error. The caller checks
+/// [`check_time()`] first.
 fn write_time(out: &mut impl io::Write, time: Time) -> io::Result<()> {
     let (hour, minute, second) = (time.hour(), time.minute(), time.second());
     write!(out, "{hour:02}{minute:02}{second:02}")
@@ -215,6 +312,8 @@ mod tests {
         assert_eq!(number::<i8>(b"128"), None);
         assert_eq!(number::<i16>(b"32768"), None);
         assert_eq!(number::<u32>(b"99999999999999999999"), None);
+        // More digits than a `u64` holds still parse when the extra ones are
+        // leading zeros.
         assert_eq!(number::<u32>(b"00000000000000000000012"), Some(12));
     }
 }

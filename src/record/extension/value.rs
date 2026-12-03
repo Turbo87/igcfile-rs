@@ -3,49 +3,80 @@ use std::io::Write;
 use crate::Tlc;
 use crate::record::number;
 
-/// A value that an extension of a B, K or N record holds, decoded by
-/// [`Extensions::get()`](crate::Extensions::get).
+/// The typed value of the [extension](crate::Extensions) of one TLC.
 ///
-/// Implementors are markers for one code. The scale of a value can depend on
-/// the width that the I, J or M record declares.
+/// Each implementor is a marker type for one [TLC](Tlc), such as
+/// [`FixAccuracy`] for `FXA`. It converts the bytes of the extension to a Rust
+/// value in a fixed unit, and back. Read a value with
+/// [`Extensions::get()`](crate::Extensions::get) and set one with
+/// [`ExtensionsBuilder::set()`](crate::ExtensionsBuilder::set).
+///
+/// The [extension layout](crate::ExtensionRecord) gives the width of each
+/// extension. Some TLCs have more than one width, and the width can set the
+/// scale of the value. For example, [`GroundSpeed`] reads `12345` as
+/// 123.45 km/h and `123` as 123 km/h.
+///
+/// Implement this trait for a TLC that this crate has no type for.
 pub trait ExtensionValue {
-    /// The code of the extension that holds the value.
+    /// The TLC of the extension that holds the value.
     const CODE: Tlc;
+    /// The Rust type of the value, in the unit of the marker type.
     type Value;
 
-    /// The value of the bytes of an extension, which have the declared width.
+    /// Converts the bytes of an extension to a value.
     ///
-    /// Returns `None` for a width the marker doesn't know, for bytes other
-    /// than digits, such as the `?` of an unavailable value, and for numbers
-    /// that stand for an unknown value.
+    /// `bytes` has the width that the extension layout declares. Returns
+    /// `None` in these cases:
+    ///
+    /// - The marker type has no format for that width.
+    /// - The bytes are not a number. A flight recorder writes `?` bytes for
+    ///   data that is not available, so these give `None` too.
+    /// - The number means that the value is unknown.
     fn decode(bytes: &[u8]) -> Option<Self::Value>;
 
-    /// Writes the value into `field`, which has the declared width.
+    /// Writes the value into `field`.
+    ///
+    /// `field` has the width that the extension layout declares. The types of
+    /// this crate round a decimal value to the nearest step of the format.
     ///
     /// # Errors
     ///
-    /// Fails when the marker doesn't know the width or the value doesn't fit
-    /// it. `field` then keeps its bytes.
+    /// Returns [`InvalidExtensionValue`] when the marker type has no format
+    /// for the width of `field`, or when the value does not fit that width.
+    /// `field` keeps its bytes then.
     fn encode(value: Self::Value, field: &mut [u8]) -> Result<(), InvalidExtensionValue>;
 }
 
-/// The reason a value can't be written into an extension.
+/// The error for a value that an extension cannot hold.
+///
+/// [`ExtensionValue::encode()`] returns it when the value type has no format
+/// for the width of the extension, or when the value is out of range for that
+/// width. An unknown value, such as `999` for a 3-digit [`TrueAirspeed`], is
+/// also out of range, and so are NaN and infinite values.
+/// [`ExtensionsBuilder::set()`](crate::ExtensionsBuilder::set) returns it
+/// inside [`InvalidExtensionField::Value`](crate::InvalidExtensionField::Value).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("the value doesn't fit the width of the extension")]
 pub struct InvalidExtensionValue;
 
-/// How a field of a given width writes a value as a decimal integer.
+/// How an extension of one width holds a value as a zero-padded decimal
+/// integer.
 #[derive(Debug, Clone, Copy)]
 struct Format {
-    /// The steps of the integer per unit of the value.
+    /// The number of integer steps in one unit of the value, such as 100 for
+    /// hundredths.
     steps_per_unit: u16,
-    /// Whether a negative integer is a `-` followed by zero-padded digits.
+    /// Whether the integer can be negative.
+    ///
+    /// A negative integer is a `-` and zero-padded digits, so it has one digit
+    /// less than the width.
     signed: bool,
-    /// The integer that stands for an unknown value.
+    /// The integer that means "unknown value", if the format has one.
     unknown: Option<i32>,
 }
 
 impl Format {
+    /// Creates a format for integers from 0.
     const fn unsigned(steps_per_unit: u16) -> Format {
         Format {
             steps_per_unit,
@@ -54,6 +85,7 @@ impl Format {
         }
     }
 
+    /// Creates a format for integers that can be negative.
     const fn signed(steps_per_unit: u16) -> Format {
         Format {
             signed: true,
@@ -61,6 +93,7 @@ impl Format {
         }
     }
 
+    /// Returns the format with an integer that means "unknown value".
     const fn unknown(self, integer: i32) -> Format {
         Format {
             unknown: Some(integer),
@@ -68,6 +101,8 @@ impl Format {
         }
     }
 
+    /// Reads the integer of `bytes`, or `None` for other bytes than digits and
+    /// for the unknown value.
     fn decode(self, bytes: &[u8]) -> Option<i32> {
         let (sign, digits) = match bytes {
             [b'-', digits @ ..] if self.signed => (-1, digits),
@@ -77,8 +112,12 @@ impl Format {
         (Some(integer) != self.unknown).then_some(integer)
     }
 
+    /// Writes the integer into `field`, or fails without a change to `field`
+    /// when the integer does not fit its width or is the unknown value.
     fn encode(self, integer: i32, mut field: &mut [u8]) -> Result<(), InvalidExtensionValue> {
         let width = field.len();
+        // The largest integer of `count` digits, which saturates for widths
+        // that `i32` cannot hold.
         let digits = |count| u32::try_from(count).map_or(i32::MAX, |count| 10_i32.pow(count) - 1);
         let min = if self.signed { -digits(width - 1) } else { 0 };
         if !(min..=digits(width)).contains(&integer) || Some(integer) == self.unknown {
@@ -88,9 +127,14 @@ impl Format {
     }
 }
 
-/// A value type that a [`Format`] writes as an integer count of steps.
+/// A Rust type of a value that a [`Format`] holds as an integer number of
+/// steps.
 trait Decimal: Sized {
+    /// Converts a number of steps to a value, or `None` when the type cannot
+    /// hold it.
     fn from_steps(steps: i32, steps_per_unit: u16) -> Option<Self>;
+    /// Converts a value to a number of steps, or `None` when `i32` cannot hold
+    /// it.
     fn to_steps(self, steps_per_unit: u16) -> Option<i32>;
 }
 
@@ -111,6 +155,7 @@ impl Decimal for f64 {
         Some(f64::from(steps) / f64::from(steps_per_unit))
     }
 
+    /// Rounds to the nearest step, and half a step away from zero.
     fn to_steps(self, steps_per_unit: u16) -> Option<i32> {
         let steps = (self * f64::from(steps_per_unit)).round();
         let fits = steps.is_finite() && steps.abs() <= f64::from(i32::MAX);
@@ -118,6 +163,7 @@ impl Decimal for f64 {
     }
 }
 
+/// Returns the format for the width, if the list has one.
 fn format(formats: &[(usize, Format)], width: usize) -> Option<Format> {
     let format = formats
         .iter()
@@ -125,11 +171,13 @@ fn format(formats: &[(usize, Format)], width: usize) -> Option<Format> {
     format.map(|&(_, format)| format)
 }
 
+/// Reads a value in the format for the width of `bytes`.
 fn decode<T: Decimal>(bytes: &[u8], formats: &[(usize, Format)]) -> Option<T> {
     let format = format(formats, bytes.len())?;
     T::from_steps(format.decode(bytes)?, format.steps_per_unit)
 }
 
+/// Writes a value in the format for the width of `field`.
 fn encode<T: Decimal>(
     value: T,
     field: &mut [u8],
@@ -140,7 +188,10 @@ fn encode<T: Decimal>(
     format.encode(steps.ok_or(InvalidExtensionValue)?, field)
 }
 
-/// Defines a marker whose value a field writes in the format of its width.
+/// Defines a marker type that implements [`ExtensionValue`] for one TLC.
+///
+/// Each `width => format` pair gives the format of an extension of that width.
+/// Other widths have no format.
 macro_rules! decimal_marker {
     (
         $(#[$doc:meta])*
@@ -148,6 +199,9 @@ macro_rules! decimal_marker {
         $($width:literal => $format:expr),+ $(,)?
     ) => {
         $(#[$doc])*
+        ///
+        /// Read the value with [`Extensions::get()`](crate::Extensions::get),
+        /// and see [`ExtensionValue`] for how marker types work.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub struct $marker;
 
@@ -171,70 +225,98 @@ macro_rules! decimal_marker {
 }
 
 decimal_marker! {
-    /// The fix accuracy of FXA in metres, of 3 digits.
+    /// The fix accuracy ([TLC](crate::Tlc) `FXA`), in metres.
+    ///
+    /// The extension has 3 digits, from `000` to `999`. The value is a whole
+    /// number of metres.
     FixAccuracy: FXA as u16,
     3 => Format::unsigned(1),
 }
 
 decimal_marker! {
-    /// The engine noise level of ENL from 0 to 999, of 3 digits.
+    /// The engine noise level ([TLC](crate::Tlc) `ENL`), from 0 to 999.
+    ///
+    /// The value has no unit. A higher value means more noise. The extension
+    /// has 3 digits.
     EngineNoiseLevel: ENL as u16,
     3 => Format::unsigned(1),
 }
 
 decimal_marker! {
-    /// The ground speed of GSP in km/h, of 5 digits in hundredths or 3 digits
-    /// in whole km/h.
+    /// The ground speed ([TLC](crate::Tlc) `GSP`), in km/h.
+    ///
+    /// The extension has 5 digits in hundredths of a km/h, or 3 digits in
+    /// whole km/h.
     GroundSpeed: GSP as f64,
     5 => Format::unsigned(100),
     3 => Format::unsigned(1),
 }
 
 decimal_marker! {
-    /// The true track of TRT in degrees, of 3 digits.
+    /// The true track ([TLC](crate::Tlc) `TRT`), in degrees.
+    ///
+    /// The extension has 3 digits in whole degrees.
     TrueTrack: TRT as u16,
     3 => Format::unsigned(1),
 }
 
 decimal_marker! {
-    /// The true airspeed of TAS in km/h, of 5 digits in hundredths or 3 digits
-    /// in whole km/h, where `999` stands for an unknown value.
+    /// The true airspeed ([TLC](crate::Tlc) `TAS`), in km/h.
+    ///
+    /// The extension has 5 digits in hundredths of a km/h, or 3 digits in
+    /// whole km/h. In the 3-digit format, `999` means that the value is
+    /// unknown.
     TrueAirspeed: TAS as f64,
     5 => Format::unsigned(100),
     3 => Format::unsigned(1).unknown(999),
 }
 
 decimal_marker! {
-    /// The total energy vario of VAT in m/s, of 5 digits in hundredths or 4
-    /// digits in tenths.
+    /// The total energy vario ([TLC](crate::Tlc) `VAT`), in m/s.
+    ///
+    /// The value can be negative. The extension has 5 digits in hundredths of
+    /// a m/s, or 4 digits in tenths of a m/s.
     TotalEnergyVario: VAT as f64,
     5 => Format::signed(100),
     4 => Format::signed(10),
 }
 
 decimal_marker! {
-    /// The vertical acceleration of ACZ in g, of 4 digits in hundredths, where
-    /// `9999` stands for an unknown value, or 3 digits in tenths.
+    /// The vertical acceleration ([TLC](crate::Tlc) `ACZ`), in g.
+    ///
+    /// The value can be negative. The extension has 4 digits in hundredths of
+    /// a g, or 3 digits in tenths of a g. In the 4-digit format, `9999` means
+    /// that the value is unknown.
     VerticalAcceleration: ACZ as f64,
     4 => Format::signed(100).unknown(9999),
     3 => Format::signed(10),
 }
 
 decimal_marker! {
-    /// The outside air temperature of OAT in °C, of 4 digits in tenths.
+    /// The outside air temperature ([TLC](crate::Tlc) `OAT`), in °C.
+    ///
+    /// The value can be negative. The extension has 4 digits in tenths of a
+    /// degree.
     OutsideAirTemperature: OAT as f64,
     4 => Format::signed(10),
 }
 
 decimal_marker! {
-    /// The wind direction of WDI in degrees, of 3 digits.
+    /// The wind direction ([TLC](crate::Tlc) `WDI`), in degrees.
+    ///
+    /// It is the direction that the wind blows from.
+    ///
+    /// The extension has 3 digits in whole degrees.
     WindDirection: WDI as u16,
     3 => Format::unsigned(1),
 }
 
 decimal_marker! {
-    /// The wind speed of WVE in km/h, of 5 digits in hundredths. It holds the
-    /// speed alone, without the direction that AL8 describes.
+    /// The wind speed ([TLC](crate::Tlc) `WVE`), in km/h.
+    ///
+    /// The extension has 5 digits in hundredths of a km/h. The specification
+    /// also mentions a wind direction for `WVE`, but this type holds only the
+    /// speed. [`WindDirection`] holds the direction.
     WindSpeed: WVE as f64,
     5 => Format::unsigned(100),
 }

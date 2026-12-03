@@ -8,59 +8,177 @@ use crate::{
     ExtensionRecord, Extensions, InvalidRecord, LineErrorKind, Time, Tlc, Violation, WriteError,
 };
 
-/// The number of thousandths of a minute in a degree.
+/// The number of thousandths of a minute in one degree.
 const THOUSANDTHS_PER_DEGREE: u32 = 60_000;
 
-/// The number of digits of a fraction of a second that nanoseconds hold.
+/// The number of `TDS` digits that a resolution of one nanosecond holds.
 const NANOSECOND_DIGITS: usize = 9;
 
-/// The number of bytes of the fixed fields after the record letter.
-const FIXED_FIELDS_LENGTH: usize = 34;
+/// The length in bytes of the basic data of a `B` record, after the record
+/// letter.
+const BASIC_DATA_LENGTH: usize = 34;
 
-/// The 1-based byte where the extensions of a B record start.
+/// The byte of a `B` record line where the extensions start, counted from 1 at
+/// the record letter.
+///
+/// The byte positions of an `I` record use this count.
 pub(crate) const FIRST_EXTENSION_BYTE: u16 = 36;
 
-/// The lowest altitude that the 5 bytes of an altitude field hold.
+/// The lowest altitude in metres that a 5-byte altitude field holds.
 const MIN_ALTITUDE: i16 = -9999;
 
-/// The B record, which holds a fix.
+/// A fix: the position and the altitudes of the aircraft at one time.
+///
+/// The `B` record ("Fix") holds one fix. A flight recorder writes fixes at a
+/// regular interval during the flight. The basic data of a `B` record has fixed
+/// byte positions:
+///
+/// ```text
+/// B HHMMSS DDMMmmmN DDDMMmmmE V PPPPP GGGGG
+/// ```
+///
+/// The spaces only make the fields easier to see. The line has no spaces.
+///
+/// - `HHMMSS` is the [time](BRecord::time) in UTC.
+/// - `DDMMmmmN` is the [latitude](BRecord::latitude) and `DDDMMmmmE` is the
+///   [longitude](BRecord::longitude), both on WGS84. Each has degrees,
+///   minutes and thousandths of a minute, and then a hemisphere letter: `N` or
+///   `S`, `E` or `W`.
+/// - `V` is the [fix validity](BRecord::valid).
+/// - `PPPPP` is the [pressure altitude](BRecord::pressure_altitude) and
+///   `GGGGG` is the [GNSS altitude](BRecord::gnss_altitude), both in metres.
+///   A negative altitude starts with `-`.
+///
+/// The [extensions](BRecord::extensions) follow from byte 36 of the line,
+/// counted from 1 at the `B`.
+///
+/// # Two altitudes
+///
+/// A fix has two altitudes. The pressure altitude comes from a barometric
+/// sensor and uses the ICAO standard atmosphere. The GNSS altitude comes from
+/// the satellite receiver and uses a geometric datum. The two values of one fix
+/// differ, because they come from different sensors and use different
+/// references.
+///
+/// # More precision
+///
+/// Some flight recorders write further digits in extensions: `LAD` and `LOD`
+/// for the minutes of the latitude and the longitude, and `TDS` for the
+/// fraction of the second. The fields hold the values without these digits.
+/// [`BRecord::lat()`], [`BRecord::lon()`] and [`BRecord::time()`] add them.
+///
+/// # Examples
+///
+/// ```
+/// use igcfile::{FixAccuracy, Policy, Reader, Record};
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let input = b"AXXXABC\r\n\
+///     HFDTEDATE:240624,01\r\n\
+///     I023638FXA3940LAD\r\n\
+///     B1101355206343N00006198WA005870055801245\r\n";
+///
+/// for line in Reader::new(input.to_vec(), Policy::strict()) {
+///     if let Record::B(fix) = line?.record {
+///         assert!(fix.valid);
+///         assert_eq!((fix.pressure_altitude, fix.gnss_altitude), (587, 558));
+///         assert_eq!(fix.extensions.get::<FixAccuracy>(), Some(12));
+///
+///         // 52° 6.343' N in the basic data, 52° 6.34345' N with the LAD digits.
+///         assert!((fix.latitude - (52.0 + 6.343 / 60.0)).abs() < 1e-12);
+///         assert!((fix.lat() - (52.0 + 6.34345 / 60.0)).abs() < 1e-12);
+///     }
+/// }
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct BRecord {
-    /// The UTC time of the fix, without the fraction of a second of a TDS
-    /// extension.
+    /// The UTC time of the fix, in whole seconds.
+    ///
+    /// [`BRecord::time()`] adds the fraction of the second of a `TDS` extension.
+    /// The [`Line::timestamp`](crate::Line::timestamp) of a fix adds the date.
     pub time: Time,
-    /// The latitude in degrees, positive to the north, without the digits of a
-    /// LAD extension.
+    /// The latitude in degrees on WGS84, positive to the north and negative to
+    /// the south.
+    ///
+    /// The basic data holds it to a thousandth of a minute.
+    /// [`BRecord::lat()`] adds the digits of a `LAD` extension. A latitude of
+    /// zero with the letter `S` is `-0.0`, so that it keeps its letter when
+    /// the [`Writer`](crate::Writer) writes it.
     pub latitude: f64,
-    /// The longitude in degrees, positive to the east, without the digits of a
-    /// LOD extension.
+    /// The longitude in degrees on WGS84, positive to the east and negative to
+    /// the west.
+    ///
+    /// The basic data holds it to a thousandth of a minute.
+    /// [`BRecord::lon()`] adds the digits of a `LOD` extension. A longitude of
+    /// zero with the letter `W` is `-0.0`, so that it keeps its letter when
+    /// the [`Writer`](crate::Writer) writes it.
     pub longitude: f64,
-    /// Whether the fix is a 3D fix, written as `A`, rather than a 2D fix or no
-    /// GNSS data, written as `V`.
+    /// The fix validity: `true` for a 3D fix (`A`), `false` for a 2D fix or no
+    /// GNSS data (`V`).
+    ///
+    /// A 3D fix has a GNSS altitude. A 2D fix has a position from the GNSS
+    /// receiver, but no GNSS altitude.
     pub valid: bool,
-    /// The pressure altitude in metres against the ICAO standard atmosphere.
+    /// The pressure altitude in metres, against the ICAO standard atmosphere.
+    ///
+    /// A barometric sensor in the flight recorder measures the air pressure.
+    /// The pressure altitude is the altitude that has this pressure in the
+    /// standard atmosphere. The [`Writer`](crate::Writer) rejects a value
+    /// below -9999 with [`InvalidRecord::Altitude`], because the 5-byte field
+    /// can't hold it.
     pub pressure_altitude: i16,
-    /// The GNSS altitude in metres against the datum of the ALG header.
+    /// The GNSS altitude in metres, from the satellite receiver.
+    ///
+    /// The specification measures it against the WGS84 ellipsoid. An `ALG`
+    /// header can name another datum, see [`AltitudeDatum`](crate::AltitudeDatum).
+    /// The value means something only for a 3D fix, see
+    /// [fix validity](BRecord::valid). The [`Writer`](crate::Writer) rejects a
+    /// value below -9999 with [`InvalidRecord::Altitude`], because the 5-byte
+    /// field can't hold it.
     pub gnss_altitude: i16,
-    /// The bytes after the fixed fields, which the last I record declares.
+    /// The extensions after the basic data, in the extension layout of the
+    /// last `I` record ([`Record::I`](crate::Record::I)).
     pub extensions: Extensions,
 }
 
 impl BRecord {
-    /// The latitude with the digits of the LAD extension after the thousandths
-    /// of a minute.
+    /// Returns the latitude with the digits of a `LAD` extension.
+    ///
+    /// The `LAD` digits continue the minutes after the thousandths. A latitude
+    /// field of `5206343N` and the `LAD` digits `45` give 52° 6.34345' N. The
+    /// digits move the value away from zero, so a southern latitude stays
+    /// negative.
+    ///
+    /// Without a `LAD` value in the [extensions](BRecord::extensions), this
+    /// returns [`BRecord::latitude`].
     pub fn lat(&self) -> f64 {
         with_digits(self.latitude, self.extensions.get_bytes(Tlc::LAD))
     }
 
-    /// The longitude with the digits of the LOD extension after the
-    /// thousandths of a minute.
+    /// Returns the longitude with the digits of a `LOD` extension.
+    ///
+    /// The `LOD` digits continue the minutes after the thousandths. A longitude
+    /// field of `00006198W` and the `LOD` digit `7` give 0° 6.1987' W. The
+    /// digits move the value away from zero, so a western longitude stays
+    /// negative.
+    ///
+    /// Without a `LOD` value in the [extensions](BRecord::extensions), this
+    /// returns [`BRecord::longitude`].
     pub fn lon(&self) -> f64 {
         with_digits(self.longitude, self.extensions.get_bytes(Tlc::LOD))
     }
 
-    /// The time with the digits of the TDS extension as the fraction of the
-    /// second. Digits beyond the ninth are below a nanosecond and don't count.
+    /// Returns the time with the fraction of the second of a `TDS` extension.
+    ///
+    /// The `TDS` digits are the decimal fraction of the second, so `25` gives
+    /// 0.25 seconds. Digits after the ninth are below one nanosecond, and this
+    /// method ignores them. The [`Reader`](crate::Reader) dates a fix with
+    /// this time.
+    ///
+    /// Without a `TDS` value in the [extensions](BRecord::extensions), this
+    /// returns [`BRecord::time`].
     pub fn time(&self) -> Time {
         let Some(digits) = self.extensions.get_bytes(Tlc::TDS) else {
             return self.time;
@@ -72,25 +190,37 @@ impl BRecord {
         time.expect("nine digits are below a full second")
     }
 
-    /// The B record read from the bytes after the record letter, with the
-    /// extensions that `declaration` declares.
+    /// Reads a `B` record from the bytes after the record letter, with the
+    /// extensions that `layout` declares.
+    ///
+    /// Basic data that doesn't parse is [`LineErrorKind::Malformed`].
+    /// Minutes of 60.000 and extensions that differ in length from `layout`
+    /// are violations, unless `policy` allows them.
     pub(crate) fn parse(
         bytes: &Bytes,
-        declaration: &Arc<ExtensionRecord>,
+        layout: &Arc<ExtensionRecord>,
         policy: BRecordParsePolicy,
     ) -> Result<Self, LineErrorKind> {
-        let fields = bytes.get(..FIXED_FIELDS_LENGTH);
+        let fields = bytes.get(..BASIC_DATA_LENGTH);
         let record = fields.and_then(parse_fields);
         let record = record.ok_or(LineErrorKind::Malformed)?;
+        // The basic data parsed, so `bytes` holds the whole position field.
         if has_uncarried_minutes(&bytes[6..23]) && !policy.allow_uncarried_minutes {
             return Err(LineErrorKind::Policy(Violation::UncarriedMinutes));
         }
-        let extensions = bytes.slice(FIXED_FIELDS_LENGTH..);
+        let extensions = bytes.slice(BASIC_DATA_LENGTH..);
         let allow_mismatch = policy.allow_extension_length_mismatch;
-        let extensions = Extensions::parse(extensions, declaration, allow_mismatch)?;
+        let extensions = Extensions::parse(extensions, layout, allow_mismatch)?;
         Ok(record(extensions))
     }
 
+    /// Writes the `B` record from its record letter to the end of its
+    /// extensions.
+    ///
+    /// It checks the time, the position and the altitudes before it writes
+    /// the first byte. A time with a fraction of a second, a latitude or
+    /// longitude out of range and an altitude below -9999 are
+    /// [`InvalidRecord`] errors.
     pub(crate) fn write(&self, out: &mut impl io::Write) -> Result<(), WriteError> {
         check_time(self.time)?;
         let position = Position::check(self.latitude, self.longitude)?;
@@ -107,37 +237,94 @@ impl BRecord {
     }
 }
 
-/// The deviations from the specification that [`BRecord::parse()`] accepts.
+/// The settings of [`Policy`](crate::Policy) that [`BRecord::parse()`] uses.
 #[derive(Debug, Clone, Copy)]
 pub struct BRecordParsePolicy {
+    /// The setting of the same name in [`Policy`](crate::Policy).
     pub allow_extension_length_mismatch: bool,
+    /// The setting of the same name in [`Policy`](crate::Policy).
     pub allow_uncarried_minutes: bool,
 }
 
-/// The latitude without the digits after the thousandths of a minute and those
-/// `N` digits, for building a fix with a LAD extension.
+/// Splits a latitude into the latitude of a `B` record and the digits of a
+/// `LAD` extension.
 ///
-/// It rounds once over all digits, so a carry reaches the degrees. A value too
-/// large to split, NaN included, comes back unchanged with zero digits.
+/// The basic data of a `B` record holds the minutes of a latitude to a
+/// thousandth. A `LAD` extension holds `N` more digits of the minutes. This
+/// function rounds `degrees` to `N` digits after the thousandths. It returns
+/// the latitude to the thousandth and the `N` digits as ASCII bytes.
+/// [`BRecord::lat()`] joins the two parts again.
+///
+/// The function rounds once over all digits, so a carry reaches the
+/// thousandths, the minutes and the degrees. With 2 digits, `47.999_999_999`
+/// gives `48.0` and `00`. The sign of `degrees` stays, `-0.0` included.
+///
+/// A value too large to split, NaN and infinity included, comes back
+/// unchanged with `N` zero digits. The function doesn't check the range of
+/// -90 to 90 degrees. The [`Writer`](crate::Writer) does.
+///
+/// `N` is at most 8. A larger `N` doesn't compile, because an `f64` holds no
+/// meaningful digits beyond the eighth.
+///
+/// # Examples
+///
+/// Build a fix with a `LAD` extension of 2 digits:
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use igcfile::{BRecord, ExtensionRecord, Extensions, Time, Tlc, split_latitude};
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let degrees = 52.0 + 6.34345 / 60.0;
+/// let (latitude, digits) = split_latitude::<2>(degrees);
+/// assert_eq!(digits, *b"45");
+///
+/// let layout = Arc::new(ExtensionRecord::contiguous([(Tlc::LAD, 2)])?);
+/// let mut extensions = Extensions::builder(layout);
+/// extensions.set_bytes(Tlc::LAD, &digits)?;
+/// let fix = BRecord {
+///     time: Time::new(11, 1, 35)?,
+///     latitude,
+///     longitude: -0.1033,
+///     valid: true,
+///     pressure_altitude: 587,
+///     gnss_altitude: 558,
+///     extensions: extensions.build()?,
+/// };
+/// assert!((fix.lat() - degrees).abs() < 1e-12);
+/// # Ok(())
+/// # }
+/// ```
 pub fn split_latitude<const N: usize>(degrees: f64) -> (f64, [u8; N]) {
     split_coordinate(degrees)
 }
 
-/// The longitude without the digits after the thousandths of a minute and those
-/// `N` digits, for building a fix with a LOD extension.
+/// Splits a longitude into the longitude of a `B` record and the digits of a
+/// `LOD` extension.
 ///
-/// It rounds once over all digits, so a carry reaches the degrees. A value too
-/// large to split, NaN included, comes back unchanged with zero digits.
+/// It works like [`split_latitude()`], with a `LOD` extension in place of a
+/// `LAD` extension. [`BRecord::lon()`] joins the two parts again. The function
+/// doesn't check the range of -180 to 180 degrees. The
+/// [`Writer`](crate::Writer) does.
+///
+/// A value too large to split, NaN and infinity included, comes back
+/// unchanged with `N` zero digits.
+///
+/// `N` is at most 8. A larger `N` doesn't compile.
 pub fn split_longitude<const N: usize>(degrees: f64) -> (f64, [u8; N]) {
     split_coordinate(degrees)
 }
 
+/// Rounds `degrees` once to `N` digits after the thousandths of a minute and
+/// splits off these digits.
 fn split_coordinate<const N: usize>(degrees: f64) -> (f64, [u8; N]) {
     const { assert!(N <= 8, "an `f64` carries no meaningful digits beyond 8") };
     let scale = 10u64.pow(N as u32);
     let units_per_degree = f64::from(THOUSANDTHS_PER_DEGREE) * scale as f64;
     let units = (degrees.abs() * units_per_degree).round();
-    // Integers up to 2^53 are exact. The comparison is false for NaN.
+    // An `f64` holds every integer up to 2^53, so the digits of `units` are
+    // exact. The comparison is false for NaN.
     let exact = units <= 2f64.powi(53);
     if !exact {
         return (degrees, [b'0'; N]);
@@ -154,8 +341,11 @@ fn split_coordinate<const N: usize>(degrees: f64) -> (f64, [u8; N]) {
     (degrees_without_digits.copysign(degrees), digits)
 }
 
-/// The degrees with `digits` after their thousandths of a minute, away from
-/// zero.
+/// Adds `digits` to `degrees` as more digits of the minutes after the
+/// thousandths, away from zero.
+///
+/// The `digits` are ASCII digits, which [`Extensions`] checks for `LAD` and
+/// `LOD`.
 fn with_digits(degrees: f64, digits: Option<&[u8]>) -> f64 {
     let Some(digits) = digits else {
         return degrees;
@@ -168,10 +358,12 @@ fn with_digits(degrees: f64, digits: Option<&[u8]>) -> f64 {
     (degrees.abs() + offset).copysign(degrees)
 }
 
-/// Which bytes of the fixed fields are digits, apart from a `-` that starts an
-/// altitude.
-const FIXED_FIELD_DIGITS: [bool; FIXED_FIELDS_LENGTH] = {
-    let mut digits = [true; FIXED_FIELDS_LENGTH];
+/// Marks the bytes of the basic data that must be digits.
+///
+/// The hemisphere letters and the fix validity aren't digits. An altitude can
+/// start with `-`, which [`parse_fields()`] replaces with `0` before the check.
+const BASIC_DATA_DIGITS: [bool; BASIC_DATA_LENGTH] = {
+    let mut digits = [true; BASIC_DATA_LENGTH];
     let mut index = 0;
     while index < POSITION_LENGTH {
         digits[6 + index] = POSITION_DIGITS[index];
@@ -181,12 +373,15 @@ const FIXED_FIELD_DIGITS: [bool; FIXED_FIELDS_LENGTH] = {
     digits
 };
 
-/// The B record of the fixed fields once it gets its extensions.
+/// Reads the basic data of a `B` record.
+///
+/// It returns a function that builds the `B` record from its extensions, or
+/// `None` when the basic data doesn't parse.
 fn parse_fields(bytes: &[u8]) -> Option<impl FnOnce(Extensions) -> BRecord> {
-    let mut fields: [u8; FIXED_FIELDS_LENGTH] = bytes.try_into().ok()?;
+    let mut fields: [u8; BASIC_DATA_LENGTH] = bytes.try_into().ok()?;
     let negative_pressure = replace_minus(&mut fields[24]);
     let negative_gnss = replace_minus(&mut fields[29]);
-    let digits = digits(&fields, &FIXED_FIELD_DIGITS)?;
+    let digits = digits(&fields, &BASIC_DATA_DIGITS)?;
     let time = time_of_digits(digits.first_chunk()?)?;
     let (latitude, longitude) = position_of_digits(
         fields[6..23].try_into().ok()?,
@@ -210,7 +405,8 @@ fn parse_fields(bytes: &[u8]) -> Option<impl FnOnce(Extensions) -> BRecord> {
     })
 }
 
-/// Replaces a `-` with a `0` and returns whether it did.
+/// Replaces a `-` with a `0`, so that the digit check accepts it, and returns
+/// whether it did.
 fn replace_minus(byte: &mut u8) -> bool {
     let minus = *byte == b'-';
     if minus {
@@ -219,10 +415,12 @@ fn replace_minus(byte: &mut u8) -> bool {
     minus
 }
 
-/// The length of a `DDMMmmmNDDDMMmmmE` field.
+/// The length of a `DDMMmmmNDDDMMmmmE` position field, which `B` and `C`
+/// records share.
 pub(super) const POSITION_LENGTH: usize = 17;
 
-/// Which bytes of a `DDMMmmmNDDDMMmmmE` field are digits.
+/// Marks the bytes of a `DDMMmmmNDDDMMmmmE` position field that must be
+/// digits.
 const POSITION_DIGITS: [bool; POSITION_LENGTH] = {
     let mut digits = [true; POSITION_LENGTH];
     digits[7] = false;
@@ -230,14 +428,15 @@ const POSITION_DIGITS: [bool; POSITION_LENGTH] = {
     digits
 };
 
-/// The latitude and longitude of a `DDMMmmmNDDDMMmmmE` field, where minutes of
-/// `60000` count as the next whole degree.
+/// Reads the latitude and longitude of a `DDMMmmmNDDDMMmmmE` position field.
+///
+/// Minutes of 60.000 count as the next whole degree.
 pub(super) fn parse_position(field: &[u8; POSITION_LENGTH]) -> Option<(f64, f64)> {
     position_of_digits(field, &digits(field, &POSITION_DIGITS)?)
 }
 
-/// The latitude and longitude of a `DDMMmmmNDDDMMmmmE` field and the digit
-/// values of its bytes.
+/// Reads the latitude and longitude of a `DDMMmmmNDDDMMmmmE` position field
+/// from its bytes and the digit values of these bytes.
 fn position_of_digits(
     field: &[u8; POSITION_LENGTH],
     digits: &[u8; POSITION_LENGTH],
@@ -249,21 +448,29 @@ fn position_of_digits(
     Some((latitude, longitude))
 }
 
-/// Whether the latitude or longitude of a `DDMMmmmNDDDMMmmmE` field has minutes
-/// of `60000`, which some recorders write when rounding doesn't carry into the
-/// degrees.
+/// Whether the latitude or the longitude of a `DDMMmmmNDDDMMmmmE` position
+/// field has minutes of 60.000.
+///
+/// Some flight recorders write these minutes when their rounding doesn't
+/// carry into the degrees. See
+/// [`Policy::allow_uncarried_minutes()`](crate::Policy::allow_uncarried_minutes).
 pub(super) fn has_uncarried_minutes(field: &[u8]) -> bool {
     field[2..7] == *b"60000" || field[11..16] == *b"60000"
 }
 
-/// A latitude and longitude checked for writing as a `DDMMmmmNDDDMMmmmE`
-/// field, in thousandths of a minute with their hemisphere letters.
+/// A latitude and longitude that fit a `DDMMmmmNDDDMMmmmE` position field,
+/// in thousandths of a minute with their hemisphere letters.
 pub(super) struct Position {
     latitude: (u32, u8),
     longitude: (u32, u8),
 }
 
 impl Position {
+    /// Rounds a latitude and longitude in degrees to thousandths of a minute.
+    ///
+    /// A value that isn't finite, or that is beyond 90 or 180 degrees after
+    /// rounding, is [`InvalidRecord::Latitude`] or
+    /// [`InvalidRecord::Longitude`].
     pub(super) fn check(latitude: f64, longitude: f64) -> Result<Position, InvalidRecord> {
         let thousandths = thousandths_of_minute(latitude, 90).ok_or(InvalidRecord::Latitude)?;
         let latitude = (thousandths, hemisphere(latitude, b"NS"));
@@ -275,15 +482,19 @@ impl Position {
         })
     }
 
+    /// Writes the position field.
     pub(super) fn write(&self, out: &mut impl io::Write) -> io::Result<()> {
         write_coordinate(out, self.latitude, 2)?;
         write_coordinate(out, self.longitude, 3)
     }
 }
 
-/// The degrees of the degrees and minutes of a coordinate and its hemisphere
-/// letter, negative for the second of `hemispheres`, unless they exceed
-/// `max_degrees`. Minutes of `60000` count as the next whole degree.
+/// Converts the degrees, the minutes in thousandths and the hemisphere letter
+/// of a coordinate to degrees, negative for the second letter of
+/// `hemispheres`.
+///
+/// Minutes of 60.000 count as the next whole degree. It returns `None` for
+/// more minutes, for a value beyond `max_degrees` and for any other letter.
 fn coordinate(
     degrees: u32,
     minutes: u32,
@@ -307,14 +518,19 @@ fn coordinate(
     }
 }
 
-/// The altitude of the digit values of a 5-byte field, negative after a `-`.
+/// Converts the digit values of a 5-byte altitude field to metres, negative
+/// after a `-`.
+///
+/// It returns `None` above 32767 metres, which an `i16` can't hold.
 fn altitude(digits: &[u8], negative: bool) -> Option<i16> {
     let metres = i16::try_from(value(digits)).ok()?;
     Some(if negative { -metres } else { metres })
 }
 
-/// The absolute value of `degrees` rounded once to thousandths of a minute,
-/// unless it isn't finite or exceeds `max_degrees`.
+/// Rounds the absolute value of `degrees` once to thousandths of a minute.
+///
+/// It returns `None` for a value that isn't finite or that is beyond
+/// `max_degrees` after rounding.
 fn thousandths_of_minute(degrees: f64, max_degrees: u32) -> Option<u32> {
     let thousandths = (degrees.abs() * f64::from(THOUSANDTHS_PER_DEGREE)).round();
     let max = max_degrees * THOUSANDTHS_PER_DEGREE;
@@ -322,8 +538,11 @@ fn thousandths_of_minute(degrees: f64, max_degrees: u32) -> Option<u32> {
     (thousandths <= f64::from(max)).then_some(thousandths as u32)
 }
 
-/// The letter of `hemispheres` for `degrees`, the second for a negative value.
-/// A negative zero, which the reader reads from an `S` or `W`, keeps its letter.
+/// Selects the hemisphere letter for `degrees`: the second letter of
+/// `hemispheres` for a negative value, the first for any other value.
+///
+/// The sign bit decides, so `-0.0` gets the second letter. The reader reads a
+/// zero with `S` or `W` as `-0.0`, and this keeps the letter on writing.
 fn hemisphere(degrees: f64, hemispheres: &[u8; 2]) -> u8 {
     let [positive, negative] = *hemispheres;
     if degrees.is_sign_negative() {
@@ -333,6 +552,8 @@ fn hemisphere(degrees: f64, hemispheres: &[u8; 2]) -> u8 {
     }
 }
 
+/// Writes a coordinate as degrees with `degree_digits` digits, minutes in
+/// thousandths with 5 digits and the hemisphere letter.
 fn write_coordinate(
     out: &mut impl io::Write,
     (thousandths, hemisphere): (u32, u8),

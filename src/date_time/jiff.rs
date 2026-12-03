@@ -7,7 +7,8 @@ use crate::{Date, InvalidDate, Time, Timestamp, TimestampOutOfRange};
 impl From<Date> for civil::Date {
     fn from(date: Date) -> civil::Date {
         let (year, month, day) = (date.year(), date.month(), date.day());
-        // Each field of a `Date` fits the range of jiff.
+        // A year up to 9999, a month up to 12 and a day up to 31 fit the `i16`
+        // and `i8` fields of jiff, which then accepts the date.
         civil::date(year as i16, month as i8, day as i8)
     }
 }
@@ -15,7 +16,11 @@ impl From<Date> for civil::Date {
 impl TryFrom<civil::Date> for Date {
     type Error = InvalidDate;
 
-    /// Fails for a year before 0.
+    /// Converts a jiff date to a date with a year from 0 to 9999.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidDate`] for a year before 0.
     fn try_from(date: civil::Date) -> Result<Date, InvalidDate> {
         let year = u16::try_from(date.year()).map_err(|_| InvalidDate)?;
         Date::new(year, date.month() as u8, date.day() as u8)
@@ -24,7 +29,7 @@ impl TryFrom<civil::Date> for Date {
 
 impl From<Time> for civil::Time {
     fn from(time: Time) -> civil::Time {
-        // Each field of a `Time` fits the range of jiff.
+        // Each field of a time of day fits its `i8` or `i32` field in jiff.
         let (hour, minute, second) = (time.hour() as i8, time.minute() as i8, time.second() as i8);
         civil::time(hour, minute, second, time.nanosecond() as i32)
     }
@@ -32,7 +37,8 @@ impl From<Time> for civil::Time {
 
 impl From<civil::Time> for Time {
     fn from(time: civil::Time) -> Time {
-        // jiff keeps each field in the range of a time of day.
+        // jiff keeps each field in the range of a time of day, so the casts
+        // and the checks of `Time` don't fail.
         let (hour, minute, second) = (time.hour() as u8, time.minute() as u8, time.second() as u8);
         let nanosecond = time.subsec_nanosecond() as u32;
         let whole_seconds = Time::new(hour, minute, second);
@@ -44,8 +50,12 @@ impl From<civil::Time> for Time {
 impl TryFrom<Timestamp> for JiffTimestamp {
     type Error = TimestampOutOfRange;
 
-    /// Fails for a point in time outside the range of jiff, which ends in
-    /// 9999.
+    /// Converts a timestamp to a jiff timestamp in UTC.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TimestampOutOfRange`] for a point in time outside the range
+    /// of jiff, which ends in the year 9999.
     fn try_from(timestamp: Timestamp) -> Result<JiffTimestamp, TimestampOutOfRange> {
         let midnight = civil::Date::from(timestamp.date).to_datetime(civil::Time::midnight());
         let midnight = Offset::UTC

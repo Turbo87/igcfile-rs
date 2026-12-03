@@ -6,9 +6,12 @@ use igcfile::{
     VerticalAcceleration, WindDirection, WindSpeed,
 };
 
+/// Extensions in a back-to-back layout of `entries`.
+///
+/// The length of `bytes` may differ from the layout.
 fn extensions_of(entries: &[(Tlc, u8)], bytes: &[u8]) -> Extensions {
-    let declaration = ExtensionRecord::contiguous(entries.iter().copied()).unwrap();
-    Extensions::new_lenient(Arc::new(declaration), bytes.to_vec()).unwrap()
+    let layout = ExtensionRecord::contiguous(entries.iter().copied()).unwrap();
+    Extensions::new_lenient(Arc::new(layout), bytes.to_vec()).unwrap()
 }
 
 #[test]
@@ -35,10 +38,12 @@ fn scales_depend_on_the_width() {
 
 #[test]
 fn signed_values_take_a_leading_minus() {
+    // The minus takes one byte of the width.
     assert_eq!(TotalEnergyVario::decode(b"-0125"), Some(-1.25));
     assert_eq!(TotalEnergyVario::decode(b"-013"), Some(-1.3));
     assert_eq!(VerticalAcceleration::decode(b"-050"), Some(-0.5));
     assert_eq!(OutsideAirTemperature::decode(b"-125"), Some(-12.5));
+    // Unsigned values and a minus in another place decode to `None`.
     assert_eq!(GroundSpeed::decode(b"-1234"), None);
     assert_eq!(FixAccuracy::decode(b"-12"), None);
     assert_eq!(OutsideAirTemperature::decode(b"012-"), None);
@@ -47,8 +52,11 @@ fn signed_values_take_a_leading_minus() {
 
 #[test]
 fn unavailable_values_and_sentinels_decode_to_none() {
+    // Bytes other than digits, such as the `?` of an unavailable value, decode
+    // to `None`.
     assert_eq!(FixAccuracy::decode(b"???"), None);
     assert_eq!(GroundSpeed::decode(b"12 45"), None);
+    // A number that stands for an unknown value does so only at one width.
     assert_eq!(TrueAirspeed::decode(b"999"), None);
     assert_eq!(TrueAirspeed::decode(b"99999"), Some(999.99));
     assert_eq!(VerticalAcceleration::decode(b"9999"), None);
@@ -66,6 +74,8 @@ fn unlisted_widths_decode_to_none() {
 
 #[test]
 fn encodes_for_the_width_of_the_field() {
+    // Values round to the nearest step, with halves away from zero. A negative
+    // value that rounds to zero is written without a minus.
     let mut field = [0; 5];
     GroundSpeed::encode(123.454, &mut field).unwrap();
     assert_eq!(&field, b"12345");
@@ -91,19 +101,22 @@ fn encoding_rejects_values_that_dont_fit() {
     assert_eq!(GroundSpeed::encode(f64::NAN, &mut field), unfit);
     assert_eq!(GroundSpeed::encode(f64::INFINITY, &mut field), unfit);
     assert_eq!(TotalEnergyVario::encode(1.0, &mut field), unfit);
+    // At 3 digits, `999` stands for an unknown true airspeed.
     assert_eq!(TrueAirspeed::encode(999.0, &mut field), unfit);
     assert_eq!(VerticalAcceleration::encode(-10.0, &mut field), unfit);
+    // A failed encode leaves the field unchanged.
     assert_eq!(&field, b"xxx");
     let mut field = [b'x'; 4];
     assert_eq!(VerticalAcceleration::encode(99.99, &mut field), unfit);
     assert_eq!(OutsideAirTemperature::encode(-100.0, &mut field), unfit);
 }
 
-/// Asserts that every value that decodes from `width` bytes encodes back to
-/// the same bytes.
+/// Asserts that every value that decodes from `width` digits encodes back to the
+/// same bytes.
 fn assert_decoded_values_encode_back<T: ExtensionValue>(width: u32) {
     let limit = 10_i32.pow(width);
     let width = width as usize;
+    // A negative number has one digit less, because the minus takes a byte.
     for integer in -limit / 10 + 1..limit {
         let bytes = format!("{integer:0width$}");
         let Some(value) = T::decode(bytes.as_bytes()) else {
@@ -134,13 +147,14 @@ fn decoded_values_encode_back_to_the_same_bytes() {
 }
 
 #[test]
-fn get_decodes_the_first_extension_with_the_code() {
+fn get_decodes_the_extension_with_the_tlc_of_the_value_type() {
     let entries = [(Tlc::FXA, 3), (Tlc::GSP, 5), (Tlc::OAT, 4)];
     let extensions = extensions_of(&entries, b"01212345-125");
     assert_eq!(extensions.get::<FixAccuracy>(), Some(12));
     assert_eq!(extensions.get::<GroundSpeed>(), Some(123.45));
     assert_eq!(extensions.get::<OutsideAirTemperature>(), Some(-12.5));
     assert_eq!(extensions.get::<EngineNoiseLevel>(), None);
+    // A length that differs from the layout hides every extension.
     let extensions = extensions_of(&entries, b"01212345-12");
     assert_eq!(extensions.get::<FixAccuracy>(), None);
 }

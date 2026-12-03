@@ -8,55 +8,101 @@ use super::{
 };
 use crate::{Date, InvalidRecord, LineErrorKind, Text, Time, Violation, WriteError};
 
-/// The length of the fixed fields of a declaration, from its date to its
-/// number of turnpoints.
+/// The number of bytes from the declaration date to the number of turnpoints,
+/// the fixed fields of the first line of a task declaration.
 const DECLARATION_LENGTH: usize = 24;
 
-/// The C record, which declares a task. Its first line is the declaration,
-/// and each further line is a point of the task.
+/// One line of a task (pre-flight declaration).
+///
+/// Before a flight, the pilot can declare a task in the flight recorder: the
+/// points to fly, in order. The specification calls this the pre-flight
+/// declaration, and this crate calls it the task declaration. A file holds it
+/// as a block of `C` records.
+///
+/// The first `C` record line is a [`TaskDeclaration`] with the date, the time
+/// and the number of turnpoints. Each further line is a [`TaskPoint`]: the
+/// takeoff, the start, each turnpoint, the finish and the landing, in this
+/// order.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CRecord {
+    /// The first line of the task declaration.
     Declaration(TaskDeclaration),
+    /// A line with one point of the task.
     Point(TaskPoint),
 }
 
-/// The deviations from the specification that [`CRecord::parse()`] accepts.
+/// The settings of a [`Policy`](crate::Policy) that [`CRecord::parse()`] uses.
 #[derive(Debug, Clone, Copy)]
 pub struct CRecordParsePolicy {
+    /// Accepts a negative number of turnpoints. See
+    /// [`Policy::allow_negative_turnpoints()`](crate::Policy::allow_negative_turnpoints).
     pub allow_negative_turnpoints: bool,
+    /// Accepts minutes of `60000` in the position of a task point. See
+    /// [`Policy::allow_uncarried_minutes()`](crate::Policy::allow_uncarried_minutes).
     pub allow_uncarried_minutes: bool,
 }
 
-/// The first line of a C record.
+/// The first line of a [task declaration](CRecord).
+///
+/// The line is `C DDMMYY HHMMSS DDMMYY TTTT NN` and text, without spaces: the
+/// date and time of the declaration, the flight date, the task number and the
+/// number of turnpoints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskDeclaration {
-    /// The UTC date of the declaration.
+    /// The UTC date when the pilot declared the task.
+    ///
+    /// The field has a two-digit year, so the date is from 1993 to 2092.
     pub date: Date,
-    /// The UTC time of the declaration.
+    /// The UTC time when the pilot declared the task, without a fraction of a
+    /// second.
     pub time: Time,
-    /// The intended date of the flight, or `None` for the `000000` that most
-    /// recorders write.
+    /// The date of the flight that the task is for, or `None` for `000000`.
+    ///
+    /// Most flight recorders write `000000`. The date is from 1993 to 2092.
     pub flight_date: Option<Date>,
     /// The number of the task on the day, from 0 to 9999.
     pub task_number: u16,
-    /// The number of turnpoints, from -9 to 99, without the takeoff, start,
-    /// finish and landing. Some recorders write the number of points minus 4,
-    /// such as `-2` for a declaration of only the takeoff and landing.
+    /// The number of turnpoints, from -9 to 99.
+    ///
+    /// The number does not count the takeoff, the start, the finish and the
+    /// landing. Some flight recorders write the number of points minus 4
+    /// instead, such as `-2` for a task of only the takeoff and the landing.
+    /// [`Policy::allow_negative_turnpoints()`](crate::Policy::allow_negative_turnpoints)
+    /// accepts a negative number.
     pub turnpoints: i8,
+    /// The text after the fixed fields, such as a name for the task.
     pub text: Text,
 }
 
-/// A point of a task, such as the takeoff, a turnpoint or the landing.
+/// One point of a [task declaration](CRecord), such as the takeoff, a
+/// turnpoint or the landing.
+///
+/// The line is `C DDMMmmmN DDDMMmmmE` and the name, without spaces. The
+/// position has the same format as the position of a [fix](crate::BRecord), but
+/// no `LAD` or `LOD` digits.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskPoint {
+    /// The WGS84 latitude in degrees, positive to the north.
     pub latitude: f64,
+    /// The WGS84 longitude in degrees, positive to the east.
     pub longitude: f64,
+    /// The name of the point, such as the name of an airfield or a
+    /// turnpoint.
     pub name: Text,
 }
 
 impl CRecord {
-    /// The C record read from the bytes after the record letter. A latitude
-    /// hemisphere letter at its position marks a task point.
+    /// Reads a `C` record from the bytes after the record letter.
+    ///
+    /// An `N` or `S` at index 7 (from 0) marks a task point, because it is the
+    /// hemisphere letter of the latitude. In a [`TaskDeclaration`], that byte
+    /// is a digit of the time.
+    ///
+    /// Returns [`LineErrorKind::Malformed`] when the fields of the line do not
+    /// parse or the text holds a byte below 0x20. Returns
+    /// [`Violation::UncarriedMinutes`] for a task point with minutes of
+    /// `60000`, and [`Violation::NegativeTurnpoints`] for a negative number of
+    /// turnpoints, unless `policy` allows them.
     pub(crate) fn parse(bytes: &Bytes, policy: CRecordParsePolicy) -> Result<Self, LineErrorKind> {
         if let Some(b'N' | b'S') = bytes.get(7) {
             let point = TaskPoint::parse(bytes).ok_or(LineErrorKind::Malformed)?;
@@ -72,6 +118,10 @@ impl CRecord {
         Ok(CRecord::Declaration(declaration))
     }
 
+    /// Writes the `C` record without a line ending.
+    ///
+    /// Returns the errors of [`TaskDeclaration::write()`] and
+    /// [`TaskPoint::write()`].
     pub(crate) fn write(&self, out: &mut impl io::Write) -> Result<(), WriteError> {
         match self {
             CRecord::Declaration(declaration) => declaration.write(out),
@@ -81,6 +131,19 @@ impl CRecord {
 }
 
 impl TaskDeclaration {
+    /// Reads the first line of a task declaration from the bytes after the
+    /// record letter.
+    ///
+    /// The fixed fields are at these indexes, from 0:
+    ///
+    /// - 0 to 5: the declaration date.
+    /// - 6 to 11: the declaration time.
+    /// - 12 to 17: the flight date.
+    /// - 18 to 21: the task number.
+    /// - 22 and 23: the number of turnpoints.
+    ///
+    /// The text follows. Returns `None` when there are fewer than 24 bytes, a
+    /// field does not parse or the text holds a byte below 0x20.
     fn parse(bytes: &Bytes) -> Option<Self> {
         let fields: &[u8; DECLARATION_LENGTH] = bytes.first_chunk()?;
         let flight_date = match &fields[12..18] {
@@ -97,7 +160,15 @@ impl TaskDeclaration {
         })
     }
 
+    /// Writes the first line of a task declaration without a line ending.
+    ///
+    /// Returns [`InvalidRecord::DeclarationDateYear`],
+    /// [`InvalidRecord::FractionalSecond`], [`InvalidRecord::FlightDateYear`],
+    /// [`InvalidRecord::TaskNumber`] or [`InvalidRecord::Turnpoints`] for a
+    /// field that its fixed width cannot hold.
     fn write(&self, out: &mut impl io::Write) -> Result<(), WriteError> {
+        // Check every field before the first write, so that an invalid record
+        // writes nothing.
         if !has_two_digit_year(self.date) {
             return Err(InvalidRecord::DeclarationDateYear.into());
         }
@@ -121,12 +192,19 @@ impl TaskDeclaration {
             Some(date) => write_date(out, date)?,
             None => out.write_all(b"000000")?,
         }
+        // `{:02}` writes a negative number of turnpoints as `-` and one digit.
         write!(out, "{:04}{:02}", self.task_number, self.turnpoints)?;
         Ok(out.write_all(self.text.as_bytes())?)
     }
 }
 
 impl TaskPoint {
+    /// Reads a task point from the bytes after the record letter.
+    ///
+    /// The first 17 bytes are the position, and the name follows. Minutes of
+    /// `60000` count as the next whole degree. Returns `None` when there are
+    /// fewer than 17 bytes, the position does not parse or the name holds a
+    /// byte below 0x20.
     fn parse(bytes: &Bytes) -> Option<Self> {
         let (latitude, longitude) = parse_position(bytes.first_chunk()?)?;
         let name = Text::from_bytes(bytes.slice(POSITION_LENGTH..)).ok()?;
@@ -137,6 +215,10 @@ impl TaskPoint {
         })
     }
 
+    /// Writes a task point without a line ending.
+    ///
+    /// Returns [`InvalidRecord::Latitude`] or [`InvalidRecord::Longitude`] for
+    /// a coordinate that is not finite or is beyond 90 or 180 degrees.
     fn write(&self, out: &mut impl io::Write) -> Result<(), WriteError> {
         let position = Position::check(self.latitude, self.longitude)?;
         out.write_all(b"C")?;
@@ -145,7 +227,10 @@ impl TaskPoint {
     }
 }
 
-/// The number of turnpoints of 2 digits, or of a `-` and a digit from 1 to 9.
+/// Returns the number of turnpoints of a 2-byte field.
+///
+/// The field is 2 ASCII digits, or a `-` and an ASCII digit from 1 to 9.
+/// Returns `None` for any other bytes, `-0` included.
 fn turnpoints(field: &[u8]) -> Option<i8> {
     match field {
         [b'-', digit] => number::<i8>(&[*digit])

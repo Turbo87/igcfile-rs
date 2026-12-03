@@ -11,124 +11,315 @@ use crate::{
     HValue, KRecord, LRecord, NRecord, Policy, Record, Timestamp,
 };
 
-/// Reads the lines of a whole IGC file.
+/// Reads an IGC file line by line.
 ///
-/// It yields one item per line and continues after a line error. A policy that
-/// allows blank lines skips them instead.
+/// The reader is an [`Iterator`] that yields one item per line, in file order.
+/// A line that the reader reads without a problem becomes a [`Line`]. Any
+/// other line becomes a [`LineError`]. The reader then continues with the next
+/// line, so one bad line doesn't hide the rest of the file.
+///
+/// The [`Policy`] decides which deviations from the IGC specification the
+/// reader accepts. Real files often have some.
+///
+/// The specification ends each line with CRLF. The reader also ends a line at
+/// an LF alone, at a run of CRs, or at a run of CRs and one LF.
+/// [`Violation::NonCrlfLineEnding`] reports these line endings unless the
+/// policy allows them.
+///
+/// Some records depend on the lines before them. The reader keeps this state:
+///
+/// - The [extension layout](ExtensionRecord) of the last `I`, `J` and `M`
+///   record. The reader reads the [extensions](crate::Extensions) of `B`, `K`
+///   and `N` records with it. Before the first `I`, `J` or `M` record, the
+///   layout is empty.
+/// - The date from the [`DTE` header](crate::FlightDate) and the latest fix
+///   time. The reader [dates](Timestamp#dating) each timed record with them,
+///   which gives [`Line::timestamp`].
+///
+/// Only a line without an error changes this state. For example, an `I` record
+/// with an error leaves the previous extension layout active.
+///
+/// The records keep slices of the input and don't copy it. The input stays in
+/// memory while a record of it exists.
+///
+/// # Errors
+///
+/// Each line with a problem yields a [`LineError`]. [`LineErrorKind`] lists
+/// the kinds of problems.
+///
+/// # Examples
+///
+/// ```
+/// use igcfile::{LineErrorKind, Policy, Reader, Record};
+///
+/// let input: &'static [u8] = b"AXXXABC\r\n\
+///     HFDTEDATE:240624,01\r\n\
+///     B1200004749000N01318000EA0050000600\r\n\
+///     B12000\r\n\
+///     B1200014749010N01318010EA0050100601\r\n";
+///
+/// let mut fixes = Vec::new();
+/// let mut errors = Vec::new();
+/// for line in Reader::new(input, Policy::strict()) {
+///     match line {
+///         Ok(line) => {
+///             if let Record::B(fix) = line.record {
+///                 fixes.push((line.timestamp, fix));
+///             }
+///         }
+///         Err(error) => errors.push(error),
+///     }
+/// }
+///
+/// // The reader continues after the malformed fix on line 4.
+/// assert_eq!(fixes.len(), 2);
+/// assert_eq!(errors.len(), 1);
+/// assert_eq!(errors[0].line_number, 4);
+/// assert_eq!(errors[0].kind, LineErrorKind::Malformed);
+/// ```
 #[derive(Debug, Clone)]
 pub struct Reader {
+    /// The whole file.
     input: Bytes,
+    /// The index in `input` of the first byte of the next line.
     position: usize,
+    /// The number of the last line read, or 0 before the first line.
+    ///
+    /// Skipped blank lines count.
     line_number: usize,
     policy: Policy,
-    /// The declaration of the last I record that wasn't a line error.
-    fix_declaration: Arc<ExtensionRecord>,
-    /// The declaration of the last J record that wasn't a line error.
-    data_declaration: Arc<ExtensionRecord>,
-    /// The declaration of the last M record that wasn't a line error.
-    more_data_declaration: Arc<ExtensionRecord>,
-    /// Whether a B record without a line error came before.
+    /// The extension layout of the last `I` record without a line error, which
+    /// `B` records use.
+    b_extension_layout: Arc<ExtensionRecord>,
+    /// The extension layout of the last `J` record without a line error, which
+    /// `K` records use.
+    k_extension_layout: Arc<ExtensionRecord>,
+    /// The extension layout of the last `M` record without a line error, which
+    /// `N` records use.
+    n_extension_layout: Arc<ExtensionRecord>,
+    /// Whether a `B` record without a line error came before.
     after_first_fix: bool,
+    /// The date and the clock that date timed records.
     dating: Dating,
 }
 
-/// A line that holds a record.
+/// A line that the [`Reader`] read without a problem, and the record it
+/// holds.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
-    /// The number of the line in the file, from 1.
+    /// The line number in the file, counted from 1.
+    ///
+    /// Blank lines that the reader skips still count.
     pub number: usize,
+    /// The record of the line.
     pub record: Record,
-    /// The date and time of a B, E, F, K or N record. The time of a B record
-    /// includes its TDS fraction.
+    /// The UTC date and time of a `B`, `E`, `F`, `K` or `N` record, or `None`
+    /// for any other record.
+    ///
+    /// The records hold a time of day only. The reader adds the date from the
+    /// [`DTE` header](crate::FlightDate) and moves to the next day when the
+    /// times pass midnight. [`Timestamp`] explains the dating rules. The time
+    /// of a [fix](BRecord) includes the decimal fraction of the second from
+    /// its `TDS` extension.
     pub timestamp: Option<Timestamp>,
 }
 
-/// A line that is malformed or breaks the policy.
+/// A line that the [`Reader`] can't read, or that has a deviation that the
+/// [`Policy`] doesn't allow.
+///
+/// The reader reports one problem per line, the first one that it finds. It
+/// then continues with the next line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("line {line_number}: {kind}")]
 pub struct LineError {
-    /// The number of the line in the file, from 1.
+    /// The line number in the file, counted from 1.
+    ///
+    /// Blank lines that the reader skips still count.
     pub line_number: usize,
-    /// The first byte of the line, or `None` for a blank line.
+    /// The first byte of the line, which is the record letter for a known
+    /// record type, or `None` for a blank line.
     pub record_type: Option<u8>,
+    /// The problem with the line.
     pub kind: LineErrorKind,
 }
 
+/// The kind of problem that a [`LineError`] reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum LineErrorKind {
+    /// The reader can't read the line.
+    ///
+    /// Examples:
+    ///
+    /// - An unknown record letter.
+    /// - A byte below 0x20 inside the line, such as a tab.
+    /// - A field that doesn't parse, such as a time with a letter in it.
+    /// - A timestamp outside the range of [`Timestamp`], which only a crafted
+    ///   file reaches.
     #[error("the line is malformed")]
     Malformed,
+    /// The line has a deviation from the specification that the [`Policy`]
+    /// doesn't allow.
     #[error(transparent)]
     Policy(Violation),
 }
 
-/// The policy setting that a line breaks, or a dating rule that no setting
-/// allows.
+/// A deviation from the IGC specification that the [`Policy`] doesn't allow.
+///
+/// Most variants match one setting of the policy, which the variant names.
+/// [`Policy::lenient()`] allows every variant that has a setting.
+/// [`TimedRecordBeforeDate`](Violation::TimedRecordBeforeDate) and
+/// [`ConflictingDate`](Violation::ConflictingDate) break a dating rule, and no
+/// setting allows them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Violation {
+    /// The line ends with something other than CRLF.
+    ///
+    /// [`Policy::allow_non_crlf_line_endings()`] allows it.
     #[error("the line doesn't end with CRLF")]
     NonCrlfLineEnding,
+    /// The line is empty.
+    ///
+    /// [`Policy::allow_blank_lines()`] allows it.
     #[error("the line is blank")]
     BlankLine,
+    /// The line holds a byte above 0x7D.
+    ///
+    /// [`Policy::allow_bytes_outside_charset()`] allows it.
     #[error("the line holds bytes outside 0x20 to 0x7D")]
     BytesOutsideCharset,
+    /// An `A` record is on a line other than the first.
+    ///
+    /// [`Policy::allow_misplaced_a_record()`] allows it.
     #[error("the A record isn't on the first line")]
     MisplacedARecord,
+    /// The `A` record has a [flight number](crate::ARecord::flight_number)
+    /// after its serial.
+    ///
+    /// [`Policy::allow_a_record_flight_number()`] allows it.
     #[error("the A record has a flight number")]
     ARecordFlightNumber,
+    /// The [serial](crate::ARecord::serial) of the `A` record isn't 3 or 6
+    /// letters and digits.
+    ///
+    /// [`Policy::allow_nonstandard_a_record_serial()`] allows it.
     #[error("the A record serial isn't 3 or 6 letters and digits")]
     NonstandardARecordSerial,
+    /// The [extra data](crate::ARecord::extra_data) of the `A` record is empty
+    /// or holds bytes other than letters and digits.
+    ///
+    /// [`Policy::allow_nonstandard_a_record_extra_data()`] allows it.
     #[error("the A record extra data isn't letters and digits")]
     NonstandardARecordExtraData,
+    /// The [TLC](crate::Tlc) of an `E` record, or the
+    /// [source of an `L` record](crate::LRecord::source), holds bytes other than
+    /// uppercase letters and digits.
+    ///
+    /// [`Policy::allow_nonstandard_codes()`] allows it.
     #[error("the three-letter code isn't uppercase letters and digits")]
     NonstandardCode,
+    /// The source of an `H` record is an uppercase letter other than `F` and
+    /// `O`.
+    ///
+    /// [`Policy::allow_nonstandard_h_record_source()`] allows it.
     #[error("the H record source isn't `F` or `O`")]
     NonstandardHRecordSource,
+    /// The bytes after the `L` of an `L` record don't start with a TLC.
+    ///
+    /// [`Policy::allow_l_record_without_source()`] allows it.
     #[error("the L record doesn't start with a three-letter code")]
     LRecordWithoutSource,
+    /// The [number of turnpoints](crate::TaskDeclaration::turnpoints) of a
+    /// task declaration is negative.
+    ///
+    /// [`Policy::allow_negative_turnpoints()`] allows it.
     #[error("the number of turnpoints of the C record is negative")]
     NegativeTurnpoints,
+    /// A latitude or longitude has minutes of exactly 60.000.
+    ///
+    /// [`Policy::allow_uncarried_minutes()`] allows it.
     #[error("the minutes of the coordinate are 60.000")]
     UncarriedMinutes,
+    /// The value of a flight date (`DTE`), time zone offset (`TZN`) or fix
+    /// accuracy (`FXA`) [header](crate::HValue) doesn't parse.
+    ///
+    /// [`Policy::allow_unparsable_known_headers()`] allows it.
     #[error("the DTE, TZN or FXA value doesn't parse")]
     UnparsableKnownHeader,
-    #[error("the extensions aren't back to back from the first byte after the fixed fields")]
+    /// An `I`, `J` or `M` record leaves a gap before or between its
+    /// extensions.
+    ///
+    /// [`Policy::allow_extension_gaps()`] allows it.
+    #[error("the extensions aren't back to back from the first byte after the basic data")]
     ExtensionGaps,
+    /// An `I`, `J` or `M` record declares a TLC twice.
+    ///
+    /// [`Policy::allow_duplicate_extension_codes()`] allows it.
     #[error("an extension code is declared twice")]
     DuplicateExtensionCodes,
+    /// An `I`, `J` or `M` record has a byte position above 99, which takes 3
+    /// digits.
+    ///
+    /// [`Policy::allow_three_digit_byte_positions()`] allows it.
     #[error("an extension byte position has 3 digits")]
     ThreeDigitBytePositions,
-    #[error("the length of the extensions differs from the declaration")]
+    /// The extensions of a `B`, `K` or `N` record differ in length from the
+    /// extension layout.
+    ///
+    /// [`Policy::allow_extension_length_mismatch()`] allows it.
+    #[error("the length of the extensions differs from the layout")]
     ExtensionLengthMismatch,
+    /// An `A`, `H`, `I`, `J` or `M` record comes after the first fix.
+    ///
+    /// [`Policy::allow_headers_after_first_fix()`] allows it.
     #[error("the header record comes after the first B record")]
     HeadersAfterFirstFix,
+    /// A timed record lies further behind the latest fix time than
+    /// [`Policy::max_backward_time_step()`] allows.
+    ///
+    /// [`Timestamp`] explains the [dating rules](Timestamp#dating).
     #[error("the time steps back from the latest B record")]
     BackwardTimeStep,
-    #[error("the timed record comes before the DTE line")]
+    /// A `B`, `E`, `F`, `K` or `N` record comes before the
+    /// [`DTE` header](crate::FlightDate).
+    ///
+    /// No setting allows it, because the reader has no date for the record.
+    #[error("the timed record comes before the DTE header")]
     TimedRecordBeforeDate,
+    /// A `DTE` header gives a different date from the last accepted `DTE`
+    /// header, with no fix between them.
+    ///
+    /// No setting allows it, because the reader can't tell which date is
+    /// right. See the [dating rules](Timestamp#dating).
     #[error("the DTE date differs from an earlier one")]
     ConflictingDate,
 }
 
 impl Reader {
+    /// Creates a reader of the whole file in `input`, which accepts the
+    /// deviations that `policy` allows.
+    ///
+    /// The input can be a `Vec<u8>`, a `&'static [u8]` or a [`Bytes`].
     pub fn new(input: impl Into<Bytes>, policy: Policy) -> Reader {
         Reader {
             input: input.into(),
             position: 0,
             line_number: 0,
             policy,
-            fix_declaration: Arc::default(),
-            data_declaration: Arc::default(),
-            more_data_declaration: Arc::default(),
+            b_extension_layout: Arc::default(),
+            k_extension_layout: Arc::default(),
+            n_extension_layout: Arc::default(),
             after_first_fix: false,
             dating: Dating::default(),
         }
     }
 
-    /// The range of the content of the next line in the input, whether it
-    /// ends with CRLF, and the bytes outside 0x20 to 0x7D that it holds.
+    /// Moves past the next line and returns the range of its content in the
+    /// input, whether it ends with exactly CRLF, and the bytes outside 0x20 to
+    /// 0x7D that its content holds.
     ///
-    /// Any run of CRs, optionally followed by one LF, ends a line.
+    /// A line ends at an LF alone, or at a run of CRs and an optional LF. The
+    /// last line can end without a line ending. Returns `None` at the end of
+    /// the input.
     fn next_line(&mut self) -> Option<(Range<usize>, bool, OutsideCharset)> {
         let rest = &self.input[self.position..];
         if rest.is_empty() {
@@ -151,7 +342,11 @@ impl Reader {
         Some((content, crs == 1 && lf == 1, outside))
     }
 
-    /// The record of the line at `range` in the input, which isn't blank.
+    /// Reads the record of the line at `range` in the input, which isn't
+    /// blank.
+    ///
+    /// It checks the line as a whole first, then the fields of its record
+    /// type.
     fn read_record(
         &self,
         range: Range<usize>,
@@ -173,8 +368,8 @@ impl Reader {
         match content[0] {
             b'A' => self.read_a_record(&rest).map(Record::A),
             b'B' => {
-                let declaration = &self.fix_declaration;
-                BRecord::parse(&rest, declaration, policy.b_record()).map(Record::B)
+                let layout = &self.b_extension_layout;
+                BRecord::parse(&rest, layout, policy.b_record()).map(Record::B)
             }
             b'C' => CRecord::parse(&rest, policy.c_record()).map(Record::C),
             b'D' => DRecord::parse(&rest).map(Record::D),
@@ -190,9 +385,9 @@ impl Reader {
                 self.read_extension_record(&rest, first_byte).map(Record::J)
             }
             b'K' => {
-                let declaration = &self.data_declaration;
+                let layout = &self.k_extension_layout;
                 let allow_mismatch = policy.allow_extension_length_mismatch;
-                KRecord::parse(&rest, declaration, allow_mismatch).map(Record::K)
+                KRecord::parse(&rest, layout, allow_mismatch).map(Record::K)
             }
             b'L' => LRecord::parse(&rest, policy.l_record()).map(Record::L),
             b'M' => {
@@ -200,14 +395,18 @@ impl Reader {
                 self.read_extension_record(&rest, first_byte).map(Record::M)
             }
             b'N' => {
-                let declaration = &self.more_data_declaration;
+                let layout = &self.n_extension_layout;
                 let allow_mismatch = policy.allow_extension_length_mismatch;
-                NRecord::parse(&rest, declaration, allow_mismatch).map(Record::N)
+                NRecord::parse(&rest, layout, allow_mismatch).map(Record::N)
             }
             _ => Err(LineErrorKind::Malformed),
         }
     }
 
+    /// Reads an `I`, `J` or `M` record from the bytes after the record letter.
+    ///
+    /// Its byte positions count from 1, and its first extension starts at
+    /// `first_byte`.
     fn read_extension_record(
         &self,
         rest: &Bytes,
@@ -218,7 +417,9 @@ impl Reader {
     }
 
     /// Checks the record against the lines before it, updates the state that
-    /// later lines depend on and returns the timestamp of a timed record.
+    /// later lines depend on, and returns the timestamp of a timed record.
+    ///
+    /// It changes no state when it returns an error.
     fn track_record(&mut self, record: &Record) -> Result<Option<Timestamp>, LineErrorKind> {
         let policy = &self.policy;
         let header = matches!(
@@ -244,9 +445,9 @@ impl Reader {
                 value: HValue::FlightDate(flight_date),
                 ..
             }) => self.dating.set_date(flight_date.date)?,
-            Record::I(declaration) => self.fix_declaration = declaration.clone(),
-            Record::J(declaration) => self.data_declaration = declaration.clone(),
-            Record::M(declaration) => self.more_data_declaration = declaration.clone(),
+            Record::I(layout) => self.b_extension_layout = layout.clone(),
+            Record::J(layout) => self.k_extension_layout = layout.clone(),
+            Record::M(layout) => self.n_extension_layout = layout.clone(),
             Record::A(_)
             | Record::C(_)
             | Record::D(_)
@@ -257,6 +458,8 @@ impl Reader {
         Ok(None)
     }
 
+    /// Reads an `A` record from the bytes after the record letter and checks
+    /// that it is on the first line.
     fn read_a_record(&self, rest: &Bytes) -> Result<ARecord, LineErrorKind> {
         if self.line_number != 1 && !self.policy.allow_misplaced_a_record {
             return Err(LineErrorKind::Policy(Violation::MisplacedARecord));
@@ -298,7 +501,7 @@ impl Iterator for Reader {
     }
 }
 
-/// The bytes outside 0x20 to 0x7D that a line holds.
+/// The kinds of bytes outside 0x20 to 0x7D that a line holds.
 #[derive(Debug, Clone, Copy, Default)]
 struct OutsideCharset {
     /// Whether it holds a byte below 0x20.
@@ -308,6 +511,7 @@ struct OutsideCharset {
 }
 
 impl OutsideCharset {
+    /// The kinds of bytes outside 0x20 to 0x7D that `bytes` holds.
     fn of(bytes: &[u8]) -> OutsideCharset {
         OutsideCharset {
             control_bytes: bytes.iter().any(|&byte| byte < 0x20),
@@ -316,8 +520,12 @@ impl OutsideCharset {
     }
 }
 
-/// The index of the first byte outside 0x20 to 0x7D, which includes the CR
-/// and LF that end a line.
+/// The index of the first byte outside 0x20 to 0x7D, or `None` if there is
+/// none.
+///
+/// CR and LF are outside this range, so the search also finds the end of the
+/// line. It checks 8 bytes at a time, because it runs over every byte of the
+/// input.
 fn find_outside_charset(bytes: &[u8]) -> Option<usize> {
     const LANES: usize = 8;
     const ONES: u64 = u64::from_ne_bytes([0x01; LANES]);
@@ -325,8 +533,9 @@ fn find_outside_charset(bytes: &[u8]) -> Option<usize> {
     let (chunks, remainder) = bytes.as_chunks::<LANES>();
     for (index, &chunk) in chunks.iter().enumerate() {
         let word = u64::from_le_bytes(chunk);
-        // The lowest flagged byte is the first byte below 0x20 or above 0x7D.
-        // Borrows and carries only flag bytes above it.
+        // Each byte below 0x20 or above 0x7D gets its high bit flagged. A
+        // borrow or carry can also flag bytes after it, but never bytes
+        // before it, so the lowest flagged byte is the first one outside.
         let below = word.wrapping_sub(ONES * 0x20) & !word;
         let above = word.wrapping_add(ONES * (0x80 - 0x7e)) | word;
         let flags = (below | above) & HIGH_BITS;
@@ -349,8 +558,8 @@ mod tests {
         for byte in u8::MIN..=u8::MAX {
             let outside = !(0x20..=0x7d).contains(&byte);
             for position in 0..20 {
-                // Bytes after the first one outside the charset borrow and carry
-                // into each other.
+                // A byte outside the charset passes borrows and carries to the
+                // bytes after it, which must not change the result.
                 for after in [0x00, 0x1f, 0x7e, 0xff, inside] {
                     let mut bytes = vec![inside; position];
                     bytes.push(byte);

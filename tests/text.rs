@@ -46,6 +46,8 @@ fn decode_returns_utf8_unchanged() {
 
 #[test]
 fn decode_falls_back_to_windows_1252() {
+    // Windows-1252 maps 0x80 to `€` and 0x9F to `Ÿ`. It leaves 0x81
+    // undefined, so the byte becomes the control character U+0081.
     let text = Text::from_bytes(&b"M\xfcller \x80 \x9f \x81"[..]).unwrap();
     assert_eq!(text.decode(), "Müller € Ÿ \u{81}");
 }

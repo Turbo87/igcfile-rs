@@ -8,6 +8,7 @@ fn date_holds_its_fields() {
 
 #[test]
 fn date_rejects_days_outside_the_month() {
+    // A century year is a leap year only when 400 divides it.
     assert_eq!(Date::new(2024, 2, 29).map(|date| date.day()), Ok(29));
     assert_eq!(Date::new(2023, 2, 29), Err(InvalidDate));
     assert_eq!(Date::new(2000, 2, 29).map(|date| date.day()), Ok(29));
@@ -68,6 +69,7 @@ fn times_order_by_their_fraction_within_a_second() {
 
 #[test]
 fn timestamps_debug_print_as_date_day_and_time_of_day() {
+    // A time outside the date shows its day offset in parentheses.
     let debug = |nanoseconds| {
         let date = Date::new(2024, 6, 24).unwrap();
         format!("{:?}", Timestamp { date, nanoseconds })

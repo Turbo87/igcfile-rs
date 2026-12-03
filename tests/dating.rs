@@ -11,13 +11,16 @@ fn read(input: &str, policy: Policy) -> Vec<Item> {
     Reader::new(Bytes::copy_from_slice(input.as_bytes()), policy).collect()
 }
 
-/// The timestamps of the lines, with `None` for errors and untimed records.
+/// The timestamps of the lines, with `None` for line errors and untimed
+/// records.
 fn timestamps(input: &str, policy: Policy) -> Vec<Option<Timestamp>> {
     let lines = read(input, policy);
     lines.into_iter().map(|line| line.ok()?.timestamp).collect()
 }
 
 /// The violations of the lines, with `None` for lines without errors.
+///
+/// Panics on a malformed line, because these tests expect only violations.
 fn violations(input: &str, policy: Policy) -> Vec<Option<Violation>> {
     let lines = read(input, policy);
     let violation = |line: Item| match line.err()?.kind {
@@ -27,11 +30,13 @@ fn violations(input: &str, policy: Policy) -> Vec<Option<Violation>> {
     lines.into_iter().map(violation).collect()
 }
 
-/// The timestamp at a time of day on `day`, counted from 2024-05-01.
+/// The timestamp at a UTC time of day, `day` days after 2024-05-01, the date
+/// of [`DTE`].
 fn at(day: i64, time: (i64, i64, i64)) -> Timestamp {
     on((2024, 5, 1), day, time)
 }
 
+/// The timestamp at a UTC time of day, `days` days after the given date.
 fn on(
     (year, month, day): (u16, u8, u8),
     days: i64,
@@ -52,18 +57,22 @@ fn event(time: &str) -> String {
     format!("E{time}PEV\r\n")
 }
 
+/// An `F` record.
 fn satellites(time: &str) -> String {
     format!("F{time}0102\r\n")
 }
 
+/// A `K` record without extensions.
 fn data(time: &str) -> String {
     format!("K{time}\r\n")
 }
 
+/// An `N` record without extensions.
 fn more_data(time: &str) -> String {
     format!("N{time}\r\n")
 }
 
+/// The `DTE` header for 2024-05-01.
 const DTE: &str = "HFDTE010524\r\n";
 
 #[test]
@@ -76,6 +85,7 @@ fn timed_records_take_the_date_from_the_dte_line() {
 
 #[test]
 fn fix_timestamps_include_the_tds_fraction() {
+    // A `TDS` extension of 1 byte holds the tenths of the second.
     let input = format!("{DTE}I013636TDS\r\nB1000005206343N00006198WA00587005587\r\n");
     let mut expected = at(0, (10, 0, 0));
     expected.nanoseconds += 700_000_000;
@@ -111,6 +121,7 @@ fn repeated_dte_lines_before_the_first_fix_must_agree() {
 
 #[test]
 fn a_step_back_of_more_than_rollover_after_starts_a_new_day() {
+    // Both presets set `rollover_after` to 12 hours.
     let input = [DTE, &fix("235959"), &event("000000"), &fix("000001")].concat();
     let expected = [
         None,
@@ -124,6 +135,8 @@ fn a_step_back_of_more_than_rollover_after_starts_a_new_day() {
 
 #[test]
 fn steps_back_across_midnight_are_steps_back() {
+    // After 00:00:02 on the next day, 23:59:57 is 5 seconds back on the day
+    // before, not a jump to a third day.
     let times = ["235958", "000002", "235957", "000003"];
     let input = [DTE, &times.map(fix).concat()].concat();
     let backward = Some(Violation::BackwardTimeStep);
@@ -148,6 +161,8 @@ fn steps_back_across_midnight_of_the_dte_date_reach_the_day_before() {
 
 #[test]
 fn strict_rejects_any_step_back_up_to_rollover_after() {
+    // 00:00:00 is exactly 12 hours before 12:00:00, which does not exceed
+    // `rollover_after`.
     let input = [DTE, &fix("120000"), &fix("115959"), &event("000000")].concat();
     let backward = Some(Violation::BackwardTimeStep);
     let violations = violations(&input, Policy::strict());
@@ -187,6 +202,8 @@ fn the_clock_never_moves_back() {
 
 #[test]
 fn only_fixes_move_the_clock() {
+    // The `E`, `F`, `K` and `N` records after the first fix are later, but the last
+    // fix is still a step forward from the first one.
     let records = [
         event("110000"),
         satellites("120000"),
@@ -204,6 +221,8 @@ fn only_fixes_move_the_clock() {
 
 #[test]
 fn satellites_are_dated_against_the_clock() {
+    // The first `F` record falls on the next day without moving the clock, so
+    // the second one is one second back from the last fix.
     let input = [
         DTE,
         &fix("235959"),
@@ -229,6 +248,8 @@ fn max_backward_time_step_tolerates_steps_back_up_to_its_value() {
 
 #[test]
 fn rollover_after_caps_max_backward_time_step() {
+    // The clock stays at 12:00, so 10:00 is 2 hours back, more than
+    // `rollover_after`, and starts a new day.
     let input = [DTE, &fix("120000"), &fix("113000"), &fix("100000")].concat();
     let policy = Policy::strict()
         .max_backward_time_step(24 * HOUR)
@@ -252,6 +273,8 @@ fn headers_after_the_first_fix_violate_strict() {
         "J010810WDI\r\n",
         "M010810ABC\r\n",
     ];
+    // The first fix fails because it comes before the `DTE` header, so the
+    // `DTE` header after it still comes before the first fix.
     let input = [&fix("100000"), DTE, &fix("100000"), "LXXXtext\r\n"].concat();
     let input = [input.as_str(), &headers.concat()].concat();
     let policy = Policy::strict().allow_misplaced_a_record(true);

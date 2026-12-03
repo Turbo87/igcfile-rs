@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use igcfile::{BRecord, ExtensionRecord, Extensions, Time, Tlc, split_latitude, split_longitude};
 
+/// 52°06.343' N, a whole number of thousandths of a minute.
 const LATITUDE: f64 = (52.0 * 60_000.0 + 6_343.0) / 60_000.0;
+/// 0°06.198' W, a whole number of thousandths of a minute.
 const LONGITUDE: f64 = -6_198.0 / 60_000.0;
 
 fn fix(latitude: f64, longitude: f64, extensions: Extensions) -> BRecord {
@@ -17,9 +19,12 @@ fn fix(latitude: f64, longitude: f64, extensions: Extensions) -> BRecord {
     }
 }
 
+/// Extensions in a back-to-back layout of `entries`.
+///
+/// The length of `bytes` may differ from the layout.
 fn extensions(entries: &[(Tlc, u8)], bytes: &'static [u8]) -> Extensions {
-    let declaration = ExtensionRecord::contiguous(entries.iter().copied()).unwrap();
-    Extensions::new_lenient(Arc::new(declaration), bytes).unwrap()
+    let layout = ExtensionRecord::contiguous(entries.iter().copied()).unwrap();
+    Extensions::new_lenient(Arc::new(layout), bytes).unwrap()
 }
 
 #[track_caller]
@@ -29,6 +34,8 @@ fn assert_close(actual: f64, expected: f64) {
 
 #[test]
 fn lat_and_lon_add_the_lad_and_lod_digits_to_the_minutes() {
+    // `LOD` comes before `LAD` and after another TLC, so the digits must come
+    // from the positions that the layout declares.
     let entries = [(Tlc::FXA, 3), (Tlc::LOD, 1), (Tlc::LAD, 2)];
     let record = fix(LATITUDE, LONGITUDE, extensions(&entries, b"012745"));
     assert_close(record.lat(), (52.0 * 60_000.0 + 6_343.45) / 60_000.0);
@@ -50,11 +57,12 @@ fn time_takes_the_fraction_of_the_second_from_tds() {
         (&b"7"[..], 700_000_000),
         (b"25", 250_000_000),
         (b"000000001", 1),
+        // A tenth digit is below a nanosecond and does not count.
         (b"1234567899", 123_456_789),
     ] {
         let width = u8::try_from(bytes.len()).unwrap();
-        let declaration = ExtensionRecord::contiguous([(Tlc::TDS, width)]).unwrap();
-        let extensions = Extensions::new(Arc::new(declaration), bytes).unwrap();
+        let layout = ExtensionRecord::contiguous([(Tlc::TDS, width)]).unwrap();
+        let extensions = Extensions::new(Arc::new(layout), bytes).unwrap();
         let record = fix(LATITUDE, LONGITUDE, extensions);
         assert_eq!(record.time(), time.with_nanosecond(nanosecond).unwrap());
     }
@@ -67,6 +75,7 @@ fn lat_lon_and_time_return_the_fields_without_their_extensions() {
     for extensions in [
         Extensions::default(),
         extensions(&[(Tlc::FXA, 3)], b"123"),
+        // A length that differs from the layout hides every extension.
         extensions(&entries, b"12"),
         extensions(&entries, b"1234"),
     ] {
@@ -98,6 +107,8 @@ fn split_latitude_and_longitude_round_once_over_all_digits() {
 
 #[test]
 fn split_latitude_and_longitude_return_values_too_large_to_split() {
+    // An `f64` holds whole numbers exactly only up to 2^53, so these values
+    // come back unchanged with zero digits.
     let (latitude, digits) = split_latitude::<3>(f64::NAN);
     assert!(latitude.is_nan());
     assert_eq!(digits, *b"000");

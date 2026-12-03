@@ -6,14 +6,15 @@ use igcfile::{
 };
 use proptest::prelude::*;
 
-/// Codes with a meaning to the reader or a marker, and one without.
+/// TLCs that a typed value reads or that add digits to a fix (`LAD`, `LOD`
+/// and `TDS`), and `SIU`, which the crate does not interpret.
 const CODES: [&[u8; 3]; 14] = [
     b"FXA", b"ENL", b"GSP", b"TRT", b"TAS", b"VAT", b"ACZ", b"OAT", b"WDI", b"WVE", b"LAD", b"LOD",
     b"TDS", b"SIU",
 ];
 
-/// Bytes that favour the digits, letters and signs of IGC fields, and rarely
-/// hold a control byte.
+/// A byte that is mostly a digit, letter or sign of an IGC field, and rarely
+/// a control byte or a byte above 0x7F.
 fn field_byte() -> impl Strategy<Value = u8> {
     prop_oneof![
         60 => prop::sample::select(b"0123456789".to_vec()),
@@ -23,29 +24,32 @@ fn field_byte() -> impl Strategy<Value = u8> {
     ]
 }
 
+/// Bytes of [`field_byte()`] with a length in `length`.
 fn field_bytes(length: impl Into<prop::collection::SizeRange>) -> impl Strategy<Value = Vec<u8>> {
     prop::collection::vec(field_byte(), length)
 }
 
-/// A time of 6 bytes, which is mostly valid.
+/// An `HHMMSS` time of 6 bytes, which is mostly valid.
 fn time() -> impl Strategy<Value = Vec<u8>> {
     let valid = (0..24, 0..60, 0..60)
         .prop_map(|(hour, minute, second)| format!("{hour:02}{minute:02}{second:02}").into());
     prop_oneof![9 => valid, 1 => field_bytes(6)]
 }
 
-/// The bytes after the fixed fields, which mostly have the declared width.
+/// The extensions of a `B`, `K` or `N` record, which mostly have the width that the
+/// extension layout declares.
 fn extensions(width: usize) -> impl Strategy<Value = Vec<u8>> {
     prop_oneof![3 => field_bytes(width), 1 => field_bytes(0..48)]
 }
 
-/// The entries of a declaration as codes and widths.
-fn declaration() -> impl Strategy<Value = Vec<(&'static [u8; 3], usize)>> {
+/// The entries of an extension layout as TLCs and widths in bytes.
+fn layout() -> impl Strategy<Value = Vec<(&'static [u8; 3], usize)>> {
     prop::collection::vec((prop::sample::select(CODES.to_vec()), 1..6_usize), 0..5)
 }
 
-/// An I, J or M record of the entries back to back from `first_byte`.
-fn declaration_line(letter: u8, first_byte: usize, entries: &[(&[u8; 3], usize)]) -> Vec<u8> {
+/// An `I`, `J` or `M` record that declares the entries back to back from the
+/// 1-based byte `first_byte`.
+fn layout_line(letter: u8, first_byte: usize, entries: &[(&[u8; 3], usize)]) -> Vec<u8> {
     let mut line = format!("{}{:02}", letter as char, entries.len()).into_bytes();
     let mut start = first_byte;
     for (code, width) in entries {
@@ -60,8 +64,8 @@ fn declaration_line(letter: u8, first_byte: usize, entries: &[(&[u8; 3], usize)]
     line
 }
 
-/// The content of a line after the declarations, which often is a known
-/// record with extensions of `width` bytes.
+/// A line without its line ending after the `I`, `J` and `M` records, which
+/// often is a `B`, `K` or `N` record with extensions of `width` bytes.
 fn line(width: usize) -> impl Strategy<Value = Vec<u8>> {
     let any_letter = (
         prop::sample::select(b"ABCDEFGHIJKLMNZ".to_vec()),
@@ -88,19 +92,22 @@ fn line(width: usize) -> impl Strategy<Value = Vec<u8>> {
     prop_oneof![2 => any_letter, 4 => fix, 2 => data, 1 => timed, 1 => date]
 }
 
+/// A line ending, which mostly is CRLF.
 fn ending() -> impl Strategy<Value = &'static [u8]> {
     let other = prop::sample::select(vec![&b"\n"[..], b"\r", b"\r\r\n", b""]);
     prop_oneof![8 => Just(&b"\r\n"[..]), 1 => other]
 }
 
-/// A DTE line and I, J and M records of one declaration, followed by lines
-/// that often fit it.
+/// A `DTE` header and `I`, `J` and `M` records of one extension layout,
+/// followed by lines that often fit it.
 fn file() -> impl Strategy<Value = Vec<u8>> {
-    declaration().prop_flat_map(|entries| {
+    layout().prop_flat_map(|entries| {
         let width = entries.iter().map(|(_, width)| width).sum();
         let mut header = b"HFDTE010524\r\n".to_vec();
+        // Extensions start at byte 36 in `B` records and at byte 8 in `K` and
+        // `N` records.
         for (letter, first_byte) in [(b'I', 36), (b'J', 8), (b'M', 8)] {
-            header.extend(declaration_line(letter, first_byte, &entries));
+            header.extend(layout_line(letter, first_byte, &entries));
             header.extend(b"\r\n");
         }
         prop::collection::vec((line(width), ending()), 0..24).prop_map(move |lines| {
@@ -114,6 +121,8 @@ fn file() -> impl Strategy<Value = Vec<u8>> {
     })
 }
 
+/// The presets, a policy that never starts a new day and accepts any step
+/// back, and a strict policy that starts a new day on any step back.
 fn policies() -> [Policy; 4] {
     [
         Policy::strict(),
@@ -125,7 +134,8 @@ fn policies() -> [Policy; 4] {
     ]
 }
 
-/// Reads the bytes and uses every accessor that interprets a record.
+/// Reads the bytes under each of [`policies()`] and calls every accessor that
+/// interprets a record.
 fn read(bytes: Vec<u8>) {
     for policy in policies() {
         for line in Reader::new(bytes.clone(), policy).flatten() {

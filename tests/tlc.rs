@@ -40,6 +40,8 @@ fn debug_shows_the_code_as_text() {
 
 #[test]
 fn new_lenient_accepts_printable_ascii() {
+    // SoaringSpot writes `LCU::` lines, whose source `CU:` isn't a standard
+    // TLC.
     let code = Tlc::new_lenient(b"CU:").unwrap();
     assert_eq!(code.as_str(), "CU:");
     assert_eq!(Tlc::new_lenient(b"PLT"), Ok(Tlc::PLT));
@@ -47,6 +49,7 @@ fn new_lenient_accepts_printable_ascii() {
 
 #[test]
 fn new_lenient_rejects_spaces_and_bytes_outside_printable_ascii() {
+    // The last two fail because they don't have exactly three bytes.
     for code in [&b"CU "[..], b"CU\0", b"CU\x7f", b"CU\xc4", b"CU", b"CU::"] {
         assert_eq!(Tlc::new_lenient(code), Err(InvalidTlc), "{code:?}");
     }
