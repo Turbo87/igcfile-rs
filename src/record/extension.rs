@@ -34,6 +34,11 @@ pub(crate) const FIRST_EXTENSION_BYTE_AFTER_TIME: u16 = 8;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct ExtensionRecord {
     entries: Vec<ExtensionEntry>,
+    /// The offset after the last entry, which is the length of matching
+    /// extension bytes.
+    length: usize,
+    /// The LAD, LOD and TDS entries, whose values must be all digits.
+    digit_entries: Vec<ExtensionEntry>,
 }
 
 /// One extension of an [`ExtensionRecord`].
@@ -134,7 +139,17 @@ impl ExtensionRecord {
         if overlap {
             return Err(InvalidExtensionRecord::Overlap);
         }
-        Ok(ExtensionRecord { entries })
+        let length = entries.last().map_or(0, |entry| entry.range().end);
+        let digit_entries = entries
+            .iter()
+            .filter(|entry| DIGIT_CODES.contains(&entry.code))
+            .copied()
+            .collect();
+        Ok(ExtensionRecord {
+            entries,
+            length,
+            digit_entries,
+        })
     }
 
     /// Entries of the given codes and widths back to back from offset 0, which
@@ -218,7 +233,7 @@ impl Extensions {
         declaration: &Arc<ExtensionRecord>,
         allow_length_mismatch: bool,
     ) -> Result<Extensions, LineErrorKind> {
-        let extensions = Extensions::new_lenient(declaration.clone(), bytes);
+        let extensions = Extensions::new_without_control_bytes(declaration.clone(), bytes);
         let extensions = extensions.map_err(|_| LineErrorKind::Malformed)?;
         if !extensions.has_declared_length() && !allow_length_mismatch {
             return Err(LineErrorKind::Policy(Violation::ExtensionLengthMismatch));
@@ -250,10 +265,19 @@ impl Extensions {
         if bytes.iter().any(|&byte| byte < 0x20) {
             return Err(InvalidExtensions::ControlByte);
         }
+        Extensions::new_without_control_bytes(declaration, bytes)
+    }
+
+    /// Like [`Extensions::new_lenient()`] for bytes that hold no control
+    /// bytes, which the reader has already checked for the whole line.
+    fn new_without_control_bytes(
+        declaration: Arc<ExtensionRecord>,
+        bytes: Bytes,
+    ) -> Result<Extensions, InvalidExtensions> {
         let extensions = Extensions { declaration, bytes };
         let digits = extensions
-            .iter()
-            .all(|(code, value)| has_required_digits(code, value));
+            .digit_values()
+            .all(|(_, value)| value.iter().all(u8::is_ascii_digit));
         if !digits {
             return Err(InvalidExtensions::NotDigits);
         }
@@ -271,10 +295,13 @@ impl Extensions {
 
     /// The bytes of the first extension with the code.
     pub fn get_bytes(&self, code: Tlc) -> Option<&[u8]> {
-        let mut values = self.iter();
-        values
-            .find(|&(entry_code, _)| entry_code == code)
-            .map(|(_, bytes)| bytes)
+        let find = |(entry_code, _): &(Tlc, &[u8])| *entry_code == code;
+        let value = if DIGIT_CODES.contains(&code) {
+            self.digit_values().find(find)
+        } else {
+            self.iter().find(find)
+        };
+        value.map(|(_, bytes)| bytes)
     }
 
     /// The value of the first extension with the code of `T`.
@@ -284,8 +311,23 @@ impl Extensions {
 
     /// The codes and bytes of the extensions in declaration order.
     pub fn iter(&self) -> impl Iterator<Item = (Tlc, &[u8])> {
+        self.values(&self.declaration.entries)
+    }
+
+    /// The codes and bytes of the LAD, LOD and TDS extensions in declaration
+    /// order.
+    fn digit_values(&self) -> impl Iterator<Item = (Tlc, &[u8])> {
+        self.values(&self.declaration.digit_entries)
+    }
+
+    /// The codes and bytes of the entries, which are entries of the
+    /// declaration.
+    fn values<'a>(
+        &'a self,
+        entries: &'a [ExtensionEntry],
+    ) -> impl Iterator<Item = (Tlc, &'a [u8])> {
         let entries = if self.has_declared_length() {
-            self.declaration.entries()
+            entries
         } else {
             &[]
         };
@@ -295,8 +337,7 @@ impl Extensions {
     }
 
     pub(crate) fn has_declared_length(&self) -> bool {
-        let last_entry = self.declaration.entries.last();
-        self.bytes.len() == last_entry.map_or(0, |entry| entry.range().end)
+        self.bytes.len() == self.declaration.length
     }
 }
 

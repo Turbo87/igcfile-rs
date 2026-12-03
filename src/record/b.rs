@@ -3,7 +3,7 @@ use std::{io, iter};
 
 use bytes::Bytes;
 
-use super::{check_time, number, parse_time, write_time};
+use super::{check_time, digits, time_of_digits, value, write_time};
 use crate::{
     ExtensionRecord, Extensions, InvalidRecord, LineErrorKind, Time, Tlc, Violation, WriteError,
 };
@@ -81,14 +81,14 @@ impl BRecord {
     ) -> Result<Self, LineErrorKind> {
         let fields = bytes.get(..FIXED_FIELDS_LENGTH);
         let record = fields.and_then(parse_fields);
-        let mut record = record.ok_or(LineErrorKind::Malformed)?;
+        let record = record.ok_or(LineErrorKind::Malformed)?;
         if has_uncarried_minutes(&bytes[6..23]) && !policy.allow_uncarried_minutes {
             return Err(LineErrorKind::Policy(Violation::UncarriedMinutes));
         }
         let extensions = bytes.slice(FIXED_FIELDS_LENGTH..);
         let allow_mismatch = policy.allow_extension_length_mismatch;
-        record.extensions = Extensions::parse(extensions, declaration, allow_mismatch)?;
-        Ok(record)
+        let extensions = Extensions::parse(extensions, declaration, allow_mismatch)?;
+        Ok(record(extensions))
     }
 
     pub(crate) fn write(&self, out: &mut impl io::Write) -> Result<(), WriteError> {
@@ -168,34 +168,85 @@ fn with_digits(degrees: f64, digits: Option<&[u8]>) -> f64 {
     (degrees.abs() + offset).copysign(degrees)
 }
 
-fn parse_fields(bytes: &[u8]) -> Option<BRecord> {
-    let fields: &[u8; FIXED_FIELDS_LENGTH] = bytes.try_into().ok()?;
-    let time = parse_time(fields.first_chunk()?)?;
-    let (latitude, longitude) = parse_position(fields[6..23].try_into().ok()?)?;
+/// Which bytes of the fixed fields are digits, apart from a `-` that starts an
+/// altitude.
+const FIXED_FIELD_DIGITS: [bool; FIXED_FIELDS_LENGTH] = {
+    let mut digits = [true; FIXED_FIELDS_LENGTH];
+    let mut index = 0;
+    while index < POSITION_LENGTH {
+        digits[6 + index] = POSITION_DIGITS[index];
+        index += 1;
+    }
+    digits[23] = false;
+    digits
+};
+
+/// The B record of the fixed fields once it gets its extensions.
+fn parse_fields(bytes: &[u8]) -> Option<impl FnOnce(Extensions) -> BRecord> {
+    let mut fields: [u8; FIXED_FIELDS_LENGTH] = bytes.try_into().ok()?;
+    let negative_pressure = replace_minus(&mut fields[24]);
+    let negative_gnss = replace_minus(&mut fields[29]);
+    let digits = digits(&fields, &FIXED_FIELD_DIGITS)?;
+    let time = time_of_digits(digits.first_chunk()?)?;
+    let (latitude, longitude) = position_of_digits(
+        fields[6..23].try_into().ok()?,
+        digits[6..23].try_into().ok()?,
+    )?;
     let valid = match fields[23] {
         b'A' => true,
         b'V' => false,
         _ => return None,
     };
-    Some(BRecord {
+    let pressure_altitude = altitude(&digits[24..29], negative_pressure)?;
+    let gnss_altitude = altitude(&digits[29..], negative_gnss)?;
+    Some(move |extensions| BRecord {
         time,
         latitude,
         longitude,
         valid,
-        pressure_altitude: altitude(&fields[24..29])?,
-        gnss_altitude: altitude(&fields[29..])?,
-        extensions: Extensions::default(),
+        pressure_altitude,
+        gnss_altitude,
+        extensions,
     })
+}
+
+/// Replaces a `-` with a `0` and returns whether it did.
+fn replace_minus(byte: &mut u8) -> bool {
+    let minus = *byte == b'-';
+    if minus {
+        *byte = b'0';
+    }
+    minus
 }
 
 /// The length of a `DDMMmmmNDDDMMmmmE` field.
 pub(super) const POSITION_LENGTH: usize = 17;
 
+/// Which bytes of a `DDMMmmmNDDDMMmmmE` field are digits.
+const POSITION_DIGITS: [bool; POSITION_LENGTH] = {
+    let mut digits = [true; POSITION_LENGTH];
+    digits[7] = false;
+    digits[16] = false;
+    digits
+};
+
 /// The latitude and longitude of a `DDMMmmmNDDDMMmmmE` field, where minutes of
 /// `60000` count as the next whole degree.
 pub(super) fn parse_position(field: &[u8; POSITION_LENGTH]) -> Option<(f64, f64)> {
-    let latitude = coordinate(&field[..8], b"NS", 90)?;
-    Some((latitude, coordinate(&field[8..], b"EW", 180)?))
+    position_of_digits(field, &digits(field, &POSITION_DIGITS)?)
+}
+
+/// The latitude and longitude of a `DDMMmmmNDDDMMmmmE` field and the digit
+/// values of its bytes.
+fn position_of_digits(
+    field: &[u8; POSITION_LENGTH],
+    digits: &[u8; POSITION_LENGTH],
+) -> Option<(f64, f64)> {
+    let (degrees, minutes) = (value(&digits[..2]), value(&digits[2..7]));
+    let latitude = coordinate(degrees, minutes, field[7], b"NS", 90)?;
+    let (degrees, minutes) = (value(&digits[8..11]), value(&digits[11..16]));
+    let longitude = coordinate(degrees, minutes, field[16], b"EW", 180)?;
+    Some((latitude, longitude))
 }
 
 /// Whether the latitude or longitude of a `DDMMmmmNDDDMMmmmE` field has minutes
@@ -230,35 +281,36 @@ impl Position {
     }
 }
 
-/// The degrees of a `DDMMmmm` or `DDDMMmmm` field and its hemisphere letter,
-/// negative for the second of `hemispheres`, unless they exceed `max_degrees`.
-/// Minutes of `60000` count as the next whole degree.
-fn coordinate(field: &[u8], hemispheres: &[u8; 2], max_degrees: u32) -> Option<f64> {
-    let (hemisphere, digits) = field.split_last()?;
-    let (degrees, minutes) = digits.split_at(digits.len() - 5);
-    let minutes: u32 = number(minutes)?;
+/// The degrees of the degrees and minutes of a coordinate and its hemisphere
+/// letter, negative for the second of `hemispheres`, unless they exceed
+/// `max_degrees`. Minutes of `60000` count as the next whole degree.
+fn coordinate(
+    degrees: u32,
+    minutes: u32,
+    hemisphere: u8,
+    hemispheres: &[u8; 2],
+    max_degrees: u32,
+) -> Option<f64> {
     if minutes > THOUSANDTHS_PER_DEGREE {
         return None;
     }
-    let thousandths = number::<u32>(degrees)? * THOUSANDTHS_PER_DEGREE + minutes;
+    let thousandths = degrees * THOUSANDTHS_PER_DEGREE + minutes;
     if thousandths > max_degrees * THOUSANDTHS_PER_DEGREE {
         return None;
     }
     let degrees = f64::from(thousandths) / f64::from(THOUSANDTHS_PER_DEGREE);
     let [positive, negative] = *hemispheres;
-    match *hemisphere {
+    match hemisphere {
         letter if letter == positive => Some(degrees),
         letter if letter == negative => Some(-degrees),
         _ => None,
     }
 }
 
-/// The altitude of 5 digits, or of a `-` and 4 digits.
-fn altitude(field: &[u8]) -> Option<i16> {
-    match field {
-        [b'-', digits @ ..] => number::<i16>(digits).map(|metres| -metres),
-        digits => number(digits),
-    }
+/// The altitude of the digit values of a 5-byte field, negative after a `-`.
+fn altitude(digits: &[u8], negative: bool) -> Option<i16> {
+    let metres = i16::try_from(value(digits)).ok()?;
+    Some(if negative { -metres } else { metres })
 }
 
 /// The absolute value of `degrees` rounded once to thousandths of a minute,

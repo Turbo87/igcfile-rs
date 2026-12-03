@@ -71,3 +71,18 @@ fn both_reject_lad_lod_and_tds_values_that_arent_all_digits() {
     // The positions of a value are unreliable when the length differs.
     assert!(Extensions::new_lenient(declaration, &b"4????1200"[..]).is_ok());
 }
+
+#[test]
+fn checks_the_digits_of_every_entry_of_a_duplicate_code() {
+    let entries = [(Tlc::LAD, 0, 1), (Tlc::FXA, 1, 1), (Tlc::LAD, 2, 1)];
+    let entries = entries.map(|(code, offset, width)| ExtensionEntry {
+        code,
+        offset,
+        width,
+    });
+    let declaration = Arc::new(ExtensionRecord::new_lenient(entries).unwrap());
+    let extensions = Extensions::new(declaration.clone(), &b"1?2"[..]).unwrap();
+    assert_eq!(extensions.get_bytes(Tlc::LAD), Some(&b"1"[..]));
+    let not_digits = Err(InvalidExtensions::NotDigits);
+    assert_eq!(Extensions::new(declaration, &b"1?a"[..]), not_digits);
+}

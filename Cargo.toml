@@ -7,11 +7,22 @@ publish = false
 [dependencies]
 bytes = "1.11.1"
 jiff = { version = "1.0.2", optional = true, default-features = false }
+memchr = "2.8.3"
 thiserror = "2.0.21"
 time = { version = "0.3.55", optional = true, default-features = false }
 
 [dev-dependencies]
 clap = { version = "4.6.10", features = ["derive"] }
+criterion = "0.8.2"
 flate2 = "1.1.11"
+igc = "0.3.0"
 insta = { version = "1.49.0", features = ["glob"] }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+
+[[bench]]
+name = "reader"
+harness = false
+
+[[bench]]
+name = "writer"
+harness = false
