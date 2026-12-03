@@ -23,13 +23,16 @@ fn read(c: &mut Criterion) {
         group.throughput(Throughput::Bytes(content.len() as u64));
 
         let bytes = Bytes::from_static(content.as_bytes());
-        group.bench_function("igcfile", |b| {
-            b.iter(|| {
-                for line in Reader::new(bytes.clone(), Policy::lenient()) {
-                    let _ = black_box(line);
-                }
+        let policies = [("lenient", Policy::lenient()), ("strict", Policy::strict())];
+        for (policy_name, policy) in policies {
+            group.bench_function(format!("igcfile {policy_name}"), |b| {
+                b.iter(|| {
+                    for line in Reader::new(bytes.clone(), policy) {
+                        let _ = black_box(line);
+                    }
+                });
             });
-        });
+        }
 
         group.bench_function("igc", |b| {
             b.iter(|| {
