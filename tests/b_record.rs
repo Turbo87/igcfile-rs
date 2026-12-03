@@ -18,8 +18,8 @@ fn fix(latitude: f64, longitude: f64, extensions: Extensions) -> BRecord {
 }
 
 fn extensions(entries: &[(Tlc, u8)], bytes: &'static [u8]) -> Extensions {
-    let declaration = ExtensionRecord::contiguous(entries.iter().copied()).unwrap();
-    Extensions::new_lenient(Arc::new(declaration), bytes).unwrap()
+    let layout = ExtensionRecord::contiguous(entries.iter().copied()).unwrap();
+    Extensions::new_lenient(Arc::new(layout), bytes).unwrap()
 }
 
 #[track_caller]
@@ -53,8 +53,8 @@ fn time_takes_the_fraction_of_the_second_from_tds() {
         (b"1234567899", 123_456_789),
     ] {
         let width = u8::try_from(bytes.len()).unwrap();
-        let declaration = ExtensionRecord::contiguous([(Tlc::TDS, width)]).unwrap();
-        let extensions = Extensions::new(Arc::new(declaration), bytes).unwrap();
+        let layout = ExtensionRecord::contiguous([(Tlc::TDS, width)]).unwrap();
+        let extensions = Extensions::new(Arc::new(layout), bytes).unwrap();
         let record = fix(LATITUDE, LONGITUDE, extensions);
         assert_eq!(record.time(), time.with_nanosecond(nanosecond).unwrap());
     }

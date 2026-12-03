@@ -225,10 +225,10 @@ fn fix() -> impl Strategy<Value = BRecord> {
     })
 }
 
-/// Extensions that `declaration` declares, some of them with a length that
+/// Extensions that `layout` declares, some of them with a length that
 /// differs from it.
-fn extensions(declaration: Arc<ExtensionRecord>) -> impl Strategy<Value = Extensions> {
-    let last_entry = declaration.entries().last();
+fn extensions(layout: Arc<ExtensionRecord>) -> impl Strategy<Value = Extensions> {
+    let last_entry = layout.entries().last();
     let length = last_entry.map_or(0, |entry| {
         usize::from(entry.offset) + usize::from(entry.width)
     });
@@ -238,22 +238,20 @@ fn extensions(declaration: Arc<ExtensionRecord>) -> impl Strategy<Value = Extens
     ];
     let digits = proptest::string::string_regex(&format!("[0-9]{{{length}}}")).unwrap();
     (bytes, digits).prop_map(move |(bytes, digits)| {
-        let bytes = with_digits(&declaration, bytes.into_bytes(), digits.as_bytes());
-        Extensions::new_lenient(declaration.clone(), bytes).unwrap()
+        let bytes = with_digits(&layout, bytes.into_bytes(), digits.as_bytes());
+        Extensions::new_lenient(layout.clone(), bytes).unwrap()
     })
 }
 
 /// An I record and B records whose extensions it declares.
 fn extended_fixes() -> impl Strategy<Value = Vec<Record>> {
-    declaration().prop_flat_map(|declaration| {
-        let fixes = proptest::collection::vec((fix(), extensions(declaration.clone())), 1..3);
+    layout().prop_flat_map(|layout| {
+        let fixes = proptest::collection::vec((fix(), extensions(layout.clone())), 1..3);
         fixes.prop_map(move |fixes| {
             let fixes = fixes
                 .into_iter()
                 .map(|(fix, extensions)| Record::B(BRecord { extensions, ..fix }));
-            iter::once(Record::I(declaration.clone()))
-                .chain(fixes)
-                .collect()
+            iter::once(Record::I(layout.clone())).chain(fixes).collect()
         })
     })
 }
@@ -263,22 +261,20 @@ fn extended_data(
     declare: fn(Arc<ExtensionRecord>) -> Record,
     record: fn(Time, Extensions) -> Record,
 ) -> impl Strategy<Value = Vec<Record>> {
-    declaration().prop_flat_map(move |declaration| {
-        let data = proptest::collection::vec((time(), extensions(declaration.clone())), 1..3);
+    layout().prop_flat_map(move |layout| {
+        let data = proptest::collection::vec((time(), extensions(layout.clone())), 1..3);
         data.prop_map(move |data| {
             let data = data
                 .into_iter()
                 .map(|(time, extensions)| record(time, extensions));
-            iter::once(declare(declaration.clone()))
-                .chain(data)
-                .collect()
+            iter::once(declare(layout.clone())).chain(data).collect()
         })
     })
 }
 
 /// The bytes with those of LAD, LOD and TDS values replaced by `digits`.
-fn with_digits(declaration: &ExtensionRecord, mut bytes: Vec<u8>, digits: &[u8]) -> Vec<u8> {
-    for entry in declaration.entries() {
+fn with_digits(layout: &ExtensionRecord, mut bytes: Vec<u8>, digits: &[u8]) -> Vec<u8> {
+    for entry in layout.entries() {
         if [Tlc::LAD, Tlc::LOD, Tlc::TDS].contains(&entry.code) {
             let start = usize::from(entry.offset).min(bytes.len());
             let end = (usize::from(entry.offset) + usize::from(entry.width)).min(bytes.len());
@@ -288,10 +284,10 @@ fn with_digits(declaration: &ExtensionRecord, mut bytes: Vec<u8>, digits: &[u8])
     bytes
 }
 
-/// A declaration whose entries leave gaps and reach beyond byte 99, which
+/// A layout whose entries leave gaps and reach beyond byte 99, which
 /// needs 3-digit byte positions. Wide entries and gaps test that the reader
 /// splits such positions correctly.
-fn declaration() -> impl Strategy<Value = Arc<ExtensionRecord>> {
+fn layout() -> impl Strategy<Value = Arc<ExtensionRecord>> {
     let gap = prop_oneof![4 => 0u8..3, 1 => 0u8..=100];
     let width = prop_oneof![4 => 1u8..=40, 1 => 1u8..=255];
     let digit_codes = proptest::sample::select(vec![Tlc::LAD, Tlc::LOD, Tlc::TDS]);
@@ -316,7 +312,7 @@ fn declaration() -> impl Strategy<Value = Arc<ExtensionRecord>> {
 
 fn record() -> impl Strategy<Value = Record> {
     let b_record = fix().prop_map(Record::B);
-    let i_record = declaration().prop_map(Record::I);
+    let i_record = layout().prop_map(Record::I);
     prop_oneof![
         a_record(),
         b_record,
@@ -327,8 +323,8 @@ fn record() -> impl Strategy<Value = Record> {
         g_record(),
         h_record(),
         i_record,
-        declaration().prop_map(Record::J),
-        declaration().prop_map(Record::M),
+        layout().prop_map(Record::J),
+        layout().prop_map(Record::M),
         l_record()
     ]
 }
@@ -396,10 +392,10 @@ proptest! {
         longitude in coordinate_near_whole_degrees(180),
     ) {
         let entries = [(Tlc::LAD, 3), (Tlc::LOD, 8)];
-        let declaration = Arc::new(ExtensionRecord::contiguous(entries).unwrap());
+        let layout = Arc::new(ExtensionRecord::contiguous(entries).unwrap());
         let (latitude, lad) = split_latitude::<3>(latitude);
         let (longitude, lod) = split_longitude::<8>(longitude);
-        let extensions = Extensions::new(declaration.clone(), [&lad[..], &lod].concat()).unwrap();
+        let extensions = Extensions::new(layout.clone(), [&lad[..], &lod].concat()).unwrap();
         let fix = BRecord {
             time: Time::new(11, 1, 35).unwrap(),
             latitude,
@@ -409,7 +405,7 @@ proptest! {
             gnss_altitude: 558,
             extensions,
         };
-        let written = write(&[dte(), Record::I(declaration), Record::B(fix)]);
+        let written = write(&[dte(), Record::I(layout), Record::B(fix)]);
         let reader = Reader::new(written.clone(), Policy::strict());
         let read: Vec<_> = reader.map(|line| line.unwrap().record).collect();
         prop_assert_eq!(write(&read), written);

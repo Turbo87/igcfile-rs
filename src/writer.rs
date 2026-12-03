@@ -9,12 +9,12 @@ use crate::{ExtensionRecord, Record};
 #[derive(Debug)]
 pub struct Writer<W> {
     inner: W,
-    /// The declaration of the last I record written.
-    fix_declaration: Arc<ExtensionRecord>,
-    /// The declaration of the last J record written.
-    data_declaration: Arc<ExtensionRecord>,
-    /// The declaration of the last M record written.
-    more_data_declaration: Arc<ExtensionRecord>,
+    /// The layout of the last I record written.
+    b_extension_layout: Arc<ExtensionRecord>,
+    /// The layout of the last J record written.
+    k_extension_layout: Arc<ExtensionRecord>,
+    /// The layout of the last M record written.
+    n_extension_layout: Arc<ExtensionRecord>,
 }
 
 /// The error for a record that the writer didn't write.
@@ -82,20 +82,20 @@ pub enum InvalidRecord {
     /// record or the data of a G record, which would break the line.
     #[error("the raw bytes of the record hold a byte below 0x20")]
     ControlBytes,
-    /// Extensions whose declaration differs from that of the last I record
+    /// Extensions whose layout differs from that of the last I record
     /// written for a B record, the last J record for a K record or the last M
     /// record for an N record, or from the empty one before the first of them.
-    #[error("the extensions don't follow the declaration of the last I, J or M record")]
-    UndeclaredExtensions,
+    #[error("the extensions don't follow the layout of the last I, J or M record")]
+    ExtensionLayoutMismatch,
 }
 
 impl<W: io::Write> Writer<W> {
     pub fn new(inner: W) -> Writer<W> {
         Writer {
             inner,
-            fix_declaration: Arc::default(),
-            data_declaration: Arc::default(),
-            more_data_declaration: Arc::default(),
+            b_extension_layout: Arc::default(),
+            k_extension_layout: Arc::default(),
+            n_extension_layout: Arc::default(),
         }
     }
 
@@ -105,8 +105,8 @@ impl<W: io::Write> Writer<W> {
             Record::A(record) => record.write(&mut self.inner)?,
             Record::B(record) => {
                 // `Arc` compares pointers before values, since the record is `Eq`.
-                if *record.extensions.declaration() != self.fix_declaration {
-                    return Err(InvalidRecord::UndeclaredExtensions.into());
+                if *record.extensions.layout() != self.b_extension_layout {
+                    return Err(InvalidRecord::ExtensionLayoutMismatch.into());
                 }
                 record.write(&mut self.inner)?;
             }
@@ -119,16 +119,16 @@ impl<W: io::Write> Writer<W> {
             Record::I(record) => {
                 self.inner.write_all(b"I")?;
                 record.write(&mut self.inner, FIRST_EXTENSION_BYTE)?;
-                self.fix_declaration = record.clone();
+                self.b_extension_layout = record.clone();
             }
             Record::J(record) => {
                 self.inner.write_all(b"J")?;
                 record.write(&mut self.inner, FIRST_EXTENSION_BYTE_AFTER_TIME)?;
-                self.data_declaration = record.clone();
+                self.k_extension_layout = record.clone();
             }
             Record::K(record) => {
-                if *record.extensions.declaration() != self.data_declaration {
-                    return Err(InvalidRecord::UndeclaredExtensions.into());
+                if *record.extensions.layout() != self.k_extension_layout {
+                    return Err(InvalidRecord::ExtensionLayoutMismatch.into());
                 }
                 record.write(&mut self.inner)?;
             }
@@ -136,11 +136,11 @@ impl<W: io::Write> Writer<W> {
             Record::M(record) => {
                 self.inner.write_all(b"M")?;
                 record.write(&mut self.inner, FIRST_EXTENSION_BYTE_AFTER_TIME)?;
-                self.more_data_declaration = record.clone();
+                self.n_extension_layout = record.clone();
             }
             Record::N(record) => {
-                if *record.extensions.declaration() != self.more_data_declaration {
-                    return Err(InvalidRecord::UndeclaredExtensions.into());
+                if *record.extensions.layout() != self.n_extension_layout {
+                    return Err(InvalidRecord::ExtensionLayoutMismatch.into());
                 }
                 record.write(&mut self.inner)?;
             }

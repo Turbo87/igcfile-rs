@@ -39,13 +39,13 @@ fn extensions(width: usize) -> impl Strategy<Value = Vec<u8>> {
     prop_oneof![3 => field_bytes(width), 1 => field_bytes(0..48)]
 }
 
-/// The entries of a declaration as codes and widths.
-fn declaration() -> impl Strategy<Value = Vec<(&'static [u8; 3], usize)>> {
+/// The entries of a layout as codes and widths.
+fn layout() -> impl Strategy<Value = Vec<(&'static [u8; 3], usize)>> {
     prop::collection::vec((prop::sample::select(CODES.to_vec()), 1..6_usize), 0..5)
 }
 
 /// An I, J or M record of the entries back to back from `first_byte`.
-fn declaration_line(letter: u8, first_byte: usize, entries: &[(&[u8; 3], usize)]) -> Vec<u8> {
+fn layout_line(letter: u8, first_byte: usize, entries: &[(&[u8; 3], usize)]) -> Vec<u8> {
     let mut line = format!("{}{:02}", letter as char, entries.len()).into_bytes();
     let mut start = first_byte;
     for (code, width) in entries {
@@ -60,7 +60,7 @@ fn declaration_line(letter: u8, first_byte: usize, entries: &[(&[u8; 3], usize)]
     line
 }
 
-/// The content of a line after the declarations, which often is a known
+/// The content of a line after the layouts, which often is a known
 /// record with extensions of `width` bytes.
 fn line(width: usize) -> impl Strategy<Value = Vec<u8>> {
     let any_letter = (
@@ -93,14 +93,14 @@ fn ending() -> impl Strategy<Value = &'static [u8]> {
     prop_oneof![8 => Just(&b"\r\n"[..]), 1 => other]
 }
 
-/// A DTE line and I, J and M records of one declaration, followed by lines
+/// A DTE line and I, J and M records of one layout, followed by lines
 /// that often fit it.
 fn file() -> impl Strategy<Value = Vec<u8>> {
-    declaration().prop_flat_map(|entries| {
+    layout().prop_flat_map(|entries| {
         let width = entries.iter().map(|(_, width)| width).sum();
         let mut header = b"HFDTE010524\r\n".to_vec();
         for (letter, first_byte) in [(b'I', 36), (b'J', 8), (b'M', 8)] {
-            header.extend(declaration_line(letter, first_byte, &entries));
+            header.extend(layout_line(letter, first_byte, &entries));
             header.extend(b"\r\n");
         }
         prop::collection::vec((line(width), ending()), 0..24).prop_map(move |lines| {

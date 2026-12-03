@@ -433,18 +433,18 @@ fn i_record(entries: &[(&[u8; 3], u8, u8)]) -> Record {
 }
 
 fn j_record(entries: &[(&[u8; 3], u8, u8)]) -> Record {
-    let Record::I(declaration) = i_record(entries) else {
+    let Record::I(layout) = i_record(entries) else {
         unreachable!()
     };
-    Record::J(declaration)
+    Record::J(layout)
 }
 
 #[test]
 fn writes_m_records_with_byte_positions_from_byte_8() {
-    let Record::I(declaration) = i_record(&[(b"ABC", 0, 3), (b"DEF", 3, 95)]) else {
+    let Record::I(layout) = i_record(&[(b"ABC", 0, 3), (b"DEF", 3, 95)]) else {
         unreachable!()
     };
-    assert_eq!(write(&Record::M(declaration)), b"M020810ABC11105DEF\r\n");
+    assert_eq!(write(&Record::M(layout)), b"M020810ABC11105DEF\r\n");
 }
 
 #[test]
@@ -489,10 +489,10 @@ fn extended_b_record(extensions: Extensions) -> Record {
 
 #[test]
 fn writes_b_record_extensions_as_they_are() {
-    let declaration = Arc::new(ExtensionRecord::contiguous([(Tlc::FXA, 3)]).unwrap());
+    let layout = Arc::new(ExtensionRecord::contiguous([(Tlc::FXA, 3)]).unwrap());
     let mut writer = Writer::new(Vec::new());
-    writer.write(&Record::I(declaration.clone())).unwrap();
-    let extensions = Extensions::new(declaration, &b"012"[..]).unwrap();
+    writer.write(&Record::I(layout.clone())).unwrap();
+    let extensions = Extensions::new(layout, &b"012"[..]).unwrap();
     writer.write(&extended_b_record(extensions)).unwrap();
     let equal = Arc::new(ExtensionRecord::contiguous([(Tlc::FXA, 3)]).unwrap());
     let mismatch = Extensions::new_lenient(equal, &b"0?"[..]).unwrap();
@@ -503,14 +503,14 @@ fn writes_b_record_extensions_as_they_are() {
 
 #[test]
 fn rejects_b_record_extensions_that_the_last_i_record_doesnt_declare() {
-    let declaration = Arc::new(ExtensionRecord::contiguous([(Tlc::FXA, 3)]).unwrap());
-    let extensions = Extensions::new(declaration.clone(), &b"012"[..]).unwrap();
-    let undeclared = InvalidRecord::UndeclaredExtensions;
+    let layout = Arc::new(ExtensionRecord::contiguous([(Tlc::FXA, 3)]).unwrap());
+    let extensions = Extensions::new(layout.clone(), &b"012"[..]).unwrap();
+    let undeclared = InvalidRecord::ExtensionLayoutMismatch;
     let rejected = rejection(&extended_b_record(extensions));
     assert_matches!(rejected, WriteError::Invalid(error) if error == undeclared);
 
     let mut writer = Writer::new(Vec::new());
-    writer.write(&Record::I(declaration)).unwrap();
+    writer.write(&Record::I(layout)).unwrap();
     let error = writer.write(&extended_b_record(Extensions::default()));
     assert_matches!(error, Err(WriteError::Invalid(error)) if error == undeclared);
     assert_eq!(writer.into_inner(), b"I013638FXA\r\n");
@@ -522,10 +522,10 @@ fn k_record(time: Time, extensions: Extensions) -> Record {
 
 #[test]
 fn writes_k_record_extensions_after_the_time() {
-    let declaration = Arc::new(ExtensionRecord::contiguous([(Tlc::WDI, 3)]).unwrap());
+    let layout = Arc::new(ExtensionRecord::contiguous([(Tlc::WDI, 3)]).unwrap());
     let mut writer = Writer::new(Vec::new());
-    writer.write(&Record::J(declaration.clone())).unwrap();
-    let extensions = Extensions::new(declaration, &b"270"[..]).unwrap();
+    writer.write(&Record::J(layout.clone())).unwrap();
+    let extensions = Extensions::new(layout, &b"270"[..]).unwrap();
     let time = Time::new(11, 1, 35).unwrap();
     writer.write(&k_record(time, extensions)).unwrap();
     assert_eq!(writer.into_inner(), b"J010810WDI\r\nK110135270\r\n");
@@ -537,12 +537,12 @@ fn writes_k_record_extensions_after_the_time() {
 
 #[test]
 fn rejects_k_record_extensions_that_the_last_j_record_doesnt_declare() {
-    let declaration = Arc::new(ExtensionRecord::contiguous([(Tlc::WDI, 3)]).unwrap());
-    let extensions = Extensions::new(declaration.clone(), &b"270"[..]).unwrap();
+    let layout = Arc::new(ExtensionRecord::contiguous([(Tlc::WDI, 3)]).unwrap());
+    let extensions = Extensions::new(layout.clone(), &b"270"[..]).unwrap();
     let record = k_record(Time::new(11, 1, 35).unwrap(), extensions);
-    let undeclared = InvalidRecord::UndeclaredExtensions;
+    let undeclared = InvalidRecord::ExtensionLayoutMismatch;
     let mut writer = Writer::new(Vec::new());
-    writer.write(&Record::I(declaration)).unwrap();
+    writer.write(&Record::I(layout)).unwrap();
     let error = writer.write(&record);
     assert_matches!(error, Err(WriteError::Invalid(error)) if error == undeclared);
     assert_eq!(writer.into_inner(), b"I013638WDI\r\n");
@@ -554,10 +554,10 @@ fn n_record(time: Time, extensions: Extensions) -> Record {
 
 #[test]
 fn writes_n_record_extensions_after_the_time() {
-    let declaration = Arc::new(ExtensionRecord::contiguous([(Tlc::new(*b"RPM"), 3)]).unwrap());
+    let layout = Arc::new(ExtensionRecord::contiguous([(Tlc::new(*b"RPM"), 3)]).unwrap());
     let mut writer = Writer::new(Vec::new());
-    writer.write(&Record::M(declaration.clone())).unwrap();
-    let extensions = Extensions::new(declaration, &b"270"[..]).unwrap();
+    writer.write(&Record::M(layout.clone())).unwrap();
+    let extensions = Extensions::new(layout, &b"270"[..]).unwrap();
     let time = Time::new(11, 1, 35).unwrap();
     writer.write(&n_record(time, extensions)).unwrap();
     assert_eq!(writer.into_inner(), b"M010810RPM\r\nN110135270\r\n");
@@ -565,12 +565,12 @@ fn writes_n_record_extensions_after_the_time() {
 
 #[test]
 fn rejects_n_record_extensions_that_the_last_m_record_doesnt_declare() {
-    let declaration = Arc::new(ExtensionRecord::contiguous([(Tlc::new(*b"RPM"), 3)]).unwrap());
-    let extensions = Extensions::new(declaration.clone(), &b"270"[..]).unwrap();
+    let layout = Arc::new(ExtensionRecord::contiguous([(Tlc::new(*b"RPM"), 3)]).unwrap());
+    let extensions = Extensions::new(layout.clone(), &b"270"[..]).unwrap();
     let record = n_record(Time::new(11, 1, 35).unwrap(), extensions);
-    let undeclared = InvalidRecord::UndeclaredExtensions;
+    let undeclared = InvalidRecord::ExtensionLayoutMismatch;
     let mut writer = Writer::new(Vec::new());
-    writer.write(&Record::J(declaration)).unwrap();
+    writer.write(&Record::J(layout)).unwrap();
     let error = writer.write(&record);
     assert_matches!(error, Err(WriteError::Invalid(error)) if error == undeclared);
     assert_eq!(writer.into_inner(), b"J010810RPM\r\n");
@@ -591,12 +591,12 @@ fn rejects_k_records_with_a_fraction_of_a_second() {
 #[test]
 fn writes_lad_and_lod_digits_from_the_extensions() {
     let entries = [(Tlc::LAD, 2), (Tlc::LOD, 3)];
-    let declaration = Arc::new(ExtensionRecord::contiguous(entries).unwrap());
+    let layout = Arc::new(ExtensionRecord::contiguous(entries).unwrap());
     let (latitude, lad) = split_latitude::<2>(52.105_724_166_666_67);
     let (longitude, lod) = split_longitude::<3>(-0.103_311_666_666_666_67);
-    let extensions = Extensions::new(declaration.clone(), [&lad[..], &lod].concat()).unwrap();
+    let extensions = Extensions::new(layout.clone(), [&lad[..], &lod].concat()).unwrap();
     let mut writer = Writer::new(Vec::new());
-    writer.write(&Record::I(declaration)).unwrap();
+    writer.write(&Record::I(layout)).unwrap();
     let record = BRecord {
         extensions,
         ..b_record(latitude, longitude)

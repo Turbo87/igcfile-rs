@@ -26,7 +26,7 @@ const MAX_ENTRIES: usize = 99;
 /// time.
 pub(crate) const FIRST_EXTENSION_BYTE_AFTER_TIME: u16 = 8;
 
-/// The declaration of the extensions that follow the fixed fields of B, K or N
+/// The layout of the extensions that follow the fixed fields of B, K or N
 /// records, which an I, J or M record holds.
 ///
 /// Offsets count from 0 at the first byte after the fixed fields, so the same
@@ -70,15 +70,15 @@ pub enum InvalidExtensionRecord {
 }
 
 /// The extensions of a B, K or N record, which pair the bytes after the fixed
-/// fields with the declaration of the I, J or M record before it.
+/// fields with the layout of the I, J or M record before it.
 ///
 /// The bytes never hold a byte below 0x20. When their length differs from the
-/// declaration, the positions of the extensions are unreliable, so every
+/// layout, the positions of the extensions are unreliable, so every
 /// lookup returns `None` and [`Extensions::iter()`] yields nothing. Otherwise,
 /// every LAD, LOD and TDS value is all digits.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Extensions {
-    declaration: Arc<ExtensionRecord>,
+    layout: Arc<ExtensionRecord>,
     bytes: Bytes,
 }
 
@@ -87,7 +87,7 @@ pub struct Extensions {
 pub enum InvalidExtensions {
     #[error("the extensions hold a byte below 0x20")]
     ControlByte,
-    #[error("the length of the extensions differs from the declaration")]
+    #[error("the length of the extensions differs from the layout")]
     LengthMismatch,
     #[error("a LAD, LOD or TDS value isn't all digits")]
     NotDigits,
@@ -227,13 +227,13 @@ impl ExtensionEntry {
 
 impl Extensions {
     /// The extensions of a B, K or N record read from `bytes`, which
-    /// `declaration` declares.
+    /// `layout` declares.
     pub(crate) fn parse(
         bytes: Bytes,
-        declaration: &Arc<ExtensionRecord>,
+        layout: &Arc<ExtensionRecord>,
         allow_length_mismatch: bool,
     ) -> Result<Extensions, LineErrorKind> {
-        let extensions = Extensions::new_without_control_bytes(declaration.clone(), bytes);
+        let extensions = Extensions::new_without_control_bytes(layout.clone(), bytes);
         let extensions = extensions.map_err(|_| LineErrorKind::Malformed)?;
         if !extensions.has_declared_length() && !allow_length_mismatch {
             return Err(LineErrorKind::Policy(Violation::ExtensionLengthMismatch));
@@ -241,13 +241,13 @@ impl Extensions {
         Ok(extensions)
     }
 
-    /// Bytes as long as the declaration declares, with LAD, LOD and TDS values
+    /// Bytes as long as the layout declares, with LAD, LOD and TDS values
     /// of digits.
     pub fn new(
-        declaration: Arc<ExtensionRecord>,
+        layout: Arc<ExtensionRecord>,
         bytes: impl Into<Bytes>,
     ) -> Result<Extensions, InvalidExtensions> {
-        let extensions = Extensions::new_lenient(declaration, bytes)?;
+        let extensions = Extensions::new_lenient(layout, bytes)?;
         if !extensions.has_declared_length() {
             return Err(InvalidExtensions::LengthMismatch);
         }
@@ -255,26 +255,26 @@ impl Extensions {
     }
 
     /// Bytes of any length, whose extensions are then unavailable unless the
-    /// length matches the declaration. LAD, LOD and TDS values of other bytes
+    /// length matches the layout. LAD, LOD and TDS values of other bytes
     /// than digits are rejected only when it does.
     pub fn new_lenient(
-        declaration: Arc<ExtensionRecord>,
+        layout: Arc<ExtensionRecord>,
         bytes: impl Into<Bytes>,
     ) -> Result<Extensions, InvalidExtensions> {
         let bytes = bytes.into();
         if bytes.iter().any(|&byte| byte < 0x20) {
             return Err(InvalidExtensions::ControlByte);
         }
-        Extensions::new_without_control_bytes(declaration, bytes)
+        Extensions::new_without_control_bytes(layout, bytes)
     }
 
     /// Like [`Extensions::new_lenient()`] for bytes that hold no control
     /// bytes, which the reader has already checked for the whole line.
     fn new_without_control_bytes(
-        declaration: Arc<ExtensionRecord>,
+        layout: Arc<ExtensionRecord>,
         bytes: Bytes,
     ) -> Result<Extensions, InvalidExtensions> {
-        let extensions = Extensions { declaration, bytes };
+        let extensions = Extensions { layout, bytes };
         let digits = extensions
             .digit_values()
             .all(|(_, value)| value.iter().all(u8::is_ascii_digit));
@@ -284,8 +284,8 @@ impl Extensions {
         Ok(extensions)
     }
 
-    pub fn declaration(&self) -> &Arc<ExtensionRecord> {
-        &self.declaration
+    pub fn layout(&self) -> &Arc<ExtensionRecord> {
+        &self.layout
     }
 
     /// The bytes after the fixed fields, as the record holds them.
@@ -309,19 +309,17 @@ impl Extensions {
         T::decode(self.get_bytes(T::CODE)?)
     }
 
-    /// The codes and bytes of the extensions in declaration order.
+    /// The codes and bytes of the extensions in layout order.
     pub fn iter(&self) -> impl Iterator<Item = (Tlc, &[u8])> {
-        self.values(&self.declaration.entries)
+        self.values(&self.layout.entries)
     }
 
-    /// The codes and bytes of the LAD, LOD and TDS extensions in declaration
-    /// order.
+    /// The codes and bytes of the LAD, LOD and TDS extensions in layout order.
     fn digit_values(&self) -> impl Iterator<Item = (Tlc, &[u8])> {
-        self.values(&self.declaration.digit_entries)
+        self.values(&self.layout.digit_entries)
     }
 
-    /// The codes and bytes of the entries, which are entries of the
-    /// declaration.
+    /// The codes and bytes of the entries, which are entries of the layout.
     fn values<'a>(
         &'a self,
         entries: &'a [ExtensionEntry],
@@ -337,7 +335,7 @@ impl Extensions {
     }
 
     pub(crate) fn has_declared_length(&self) -> bool {
-        self.bytes.len() == self.declaration.length
+        self.bytes.len() == self.layout.length
     }
 }
 

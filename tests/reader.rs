@@ -875,13 +875,13 @@ fn reads_m_records_with_byte_positions_from_byte_8() {
     let entries = [(Tlc::new(*b"ABC"), 0, 3), (Tlc::new(*b"DEF"), 3, 95)];
     let m_line = |number, entries: &[(Tlc, u8, u8)]| {
         let Ok(Line {
-            record: Record::J(declaration),
+            record: Record::J(layout),
             ..
         }) = j_line(number, entries)
         else {
             unreachable!()
         };
-        untimed_line(number, Record::M(declaration))
+        untimed_line(number, Record::M(layout))
     };
     let expected = [m_line(1, &entries), m_line(2, &[])];
     assert_eq!(read(input, Policy::lenient()), expected);
@@ -1023,7 +1023,7 @@ fn each_i_record_setting_allows_only_its_deviation() {
 
 const FIX: &str = "B1101355206343N00006198WA0058700558";
 
-fn declaration(entries: &[(Tlc, u8)]) -> Arc<ExtensionRecord> {
+fn layout(entries: &[(Tlc, u8)]) -> Arc<ExtensionRecord> {
     Arc::new(ExtensionRecord::contiguous(entries.iter().copied()).unwrap())
 }
 
@@ -1045,8 +1045,8 @@ fn reads_b_record_extensions_as_the_last_i_record_declares_them() {
     let input = dated(&format!(
         "I023638FXA3941ENL\r\n{FIX}012345\r\nI013638FXA\r\n{FIX}678\r\n"
     ));
-    let first = declaration(&[(Tlc::FXA, 3), (Tlc::ENL, 3)]);
-    let second = declaration(&[(Tlc::FXA, 3)]);
+    let first = layout(&[(Tlc::FXA, 3), (Tlc::ENL, 3)]);
+    let second = layout(&[(Tlc::FXA, 3)]);
     let extensions = Extensions::new(first.clone(), &b"012345"[..]).unwrap();
     let replaced = Extensions::new(second.clone(), &b"678"[..]).unwrap();
     let expected = [
@@ -1061,15 +1061,15 @@ fn reads_b_record_extensions_as_the_last_i_record_declares_them() {
 }
 
 #[test]
-fn i_records_with_errors_leave_the_previous_declaration_active() {
+fn i_records_with_errors_leave_the_previous_layout_active() {
     let input = format!("I0136\r\n{FIX}\r\nI013638FXA\r\nI023638FXA4042ENL\r\n{FIX}012\r\n");
     let policy = Policy::strict().allow_headers_after_first_fix(true);
     let lines = read(dated(&input).as_bytes(), policy);
     assert_eq!(lines[1], malformed(2, b'I'));
     assert_eq!(lines[2], extended_b_line(3, Extensions::default()));
     let gaps = violation(5, Some(b'I'), Violation::ExtensionGaps);
-    let declaration = declaration(&[(Tlc::FXA, 3)]);
-    let extensions = Extensions::new(declaration, &b"012"[..]).unwrap();
+    let layout = layout(&[(Tlc::FXA, 3)]);
+    let extensions = Extensions::new(layout, &b"012"[..]).unwrap();
     assert_eq!(lines[4..], [gaps, extended_b_line(6, extensions)]);
 }
 
@@ -1085,9 +1085,9 @@ fn extension_length_mismatches_violate_strict() {
     let empty = Arc::new(ExtensionRecord::new([]).unwrap());
     let extensions = Extensions::new_lenient(empty, &b"X"[..]).unwrap();
     assert_eq!(lines[1], extended_b_line(2, extensions));
-    let declaration = declaration(&[(Tlc::FXA, 3)]);
+    let layout = layout(&[(Tlc::FXA, 3)]);
     for (index, bytes) in [(3, &b"01"[..]), (4, b"0123")] {
-        let extensions = Extensions::new_lenient(declaration.clone(), bytes).unwrap();
+        let extensions = Extensions::new_lenient(layout.clone(), bytes).unwrap();
         assert_eq!(lines[index], extended_b_line(index + 1, extensions));
         let Ok(Line {
             record: Record::B(record),
@@ -1108,9 +1108,9 @@ fn k_line(number: usize, extensions: Extensions) -> Item {
 #[test]
 fn reads_k_record_extensions_as_the_last_j_record_declares_them() {
     let input = dated("K110135\r\nI013638FXA\r\nJ010810WDI\r\nK110135270\r\n");
-    let wind = declaration(&[(Tlc::WDI, 3)]);
+    let wind = layout(&[(Tlc::WDI, 3)]);
     let extensions = Extensions::new(wind.clone(), &b"270"[..]).unwrap();
-    let fixes = declaration(&[(Tlc::FXA, 3)]);
+    let fixes = layout(&[(Tlc::FXA, 3)]);
     let expected = [
         dte_line(1),
         k_line(2, Extensions::default()),
@@ -1126,7 +1126,7 @@ fn k_record_extension_length_mismatches_violate_strict() {
     let input = dated("J010810WDI\r\nK11013527\r\n");
     let mismatch = violation(3, Some(b'K'), Violation::ExtensionLengthMismatch);
     assert_eq!(read(input.as_bytes(), Policy::strict())[2], mismatch);
-    let wind = declaration(&[(Tlc::WDI, 3)]);
+    let wind = layout(&[(Tlc::WDI, 3)]);
     let extensions = Extensions::new_lenient(wind, &b"27"[..]).unwrap();
     assert_eq!(
         read(input.as_bytes(), Policy::lenient())[2],
@@ -1142,8 +1142,8 @@ fn n_line(number: usize, extensions: Extensions) -> Item {
 #[test]
 fn reads_n_record_extensions_as_the_last_m_record_declares_them() {
     let input = dated("N110135\r\nJ010810WDI\r\nM010810RPM\r\nN110135270\r\n");
-    let wind = declaration(&[(Tlc::WDI, 3)]);
-    let engine = declaration(&[(Tlc::new(*b"RPM"), 3)]);
+    let wind = layout(&[(Tlc::WDI, 3)]);
+    let engine = layout(&[(Tlc::new(*b"RPM"), 3)]);
     let extensions = Extensions::new(engine.clone(), &b"270"[..]).unwrap();
     let expected = [
         dte_line(1),
@@ -1160,7 +1160,7 @@ fn n_record_extension_length_mismatches_violate_strict() {
     let input = dated("M010810RPM\r\nN11013527\r\n");
     let mismatch = violation(3, Some(b'N'), Violation::ExtensionLengthMismatch);
     assert_eq!(read(input.as_bytes(), Policy::strict())[2], mismatch);
-    let engine = declaration(&[(Tlc::new(*b"RPM"), 3)]);
+    let engine = layout(&[(Tlc::new(*b"RPM"), 3)]);
     let extensions = Extensions::new_lenient(engine, &b"27"[..]).unwrap();
     assert_eq!(
         read(input.as_bytes(), Policy::lenient())[2],
@@ -1195,8 +1195,8 @@ fn lad_lod_and_tds_values_that_arent_all_digits_are_malformed() {
         }
     }
     let input = dated(&format!("{i_line}\r\n{FIX}45451\r\n"));
-    let declaration = declaration(&[(Tlc::LAD, 2), (Tlc::LOD, 2), (Tlc::TDS, 1)]);
-    let extensions = Extensions::new(declaration, &b"45451"[..]).unwrap();
+    let layout = layout(&[(Tlc::LAD, 2), (Tlc::LOD, 2), (Tlc::TDS, 1)]);
+    let extensions = Extensions::new(layout, &b"45451"[..]).unwrap();
     let lines = read(input.as_bytes(), Policy::strict());
     assert_eq!(lines[2], extended_b_line(3, extensions));
 }

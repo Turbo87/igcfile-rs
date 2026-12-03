@@ -17,13 +17,13 @@ pub struct NRecord {
 
 impl NRecord {
     /// The N record read from the bytes after the record letter, with the
-    /// extensions that `declaration` declares.
+    /// extensions that `layout` declares.
     pub(crate) fn parse(
         bytes: &Bytes,
-        declaration: &Arc<ExtensionRecord>,
+        layout: &Arc<ExtensionRecord>,
         allow_length_mismatch: bool,
     ) -> Result<Self, LineErrorKind> {
-        let (time, extensions) = parse_timed_extensions(bytes, declaration, allow_length_mismatch)?;
+        let (time, extensions) = parse_timed_extensions(bytes, layout, allow_length_mismatch)?;
         Ok(NRecord { time, extensions })
     }
 

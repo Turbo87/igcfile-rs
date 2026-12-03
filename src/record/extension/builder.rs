@@ -9,13 +9,13 @@ use crate::Tlc;
 
 /// Builds [`Extensions`] by setting the value of each declared code.
 ///
-/// Gaps between the entries of the declaration hold `?`. Setting a code that
-/// the declaration declares twice sets every entry with that code.
+/// Gaps between the entries of the layout hold `?`. Setting a code that
+/// the layout declares twice sets every entry with that code.
 #[derive(Debug, Clone)]
 pub struct ExtensionsBuilder {
-    declaration: Arc<ExtensionRecord>,
+    layout: Arc<ExtensionRecord>,
     bytes: BytesMut,
-    /// The entries that hold a value, one bit per entry in declaration order.
+    /// The entries that hold a value, one bit per entry in layout order.
     set_entries: u128,
 }
 
@@ -24,7 +24,7 @@ pub struct ExtensionsBuilder {
 /// After the error, the code has no value until it's set again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidExtensionField {
-    #[error("the declaration doesn't declare the code")]
+    #[error("the layout doesn't declare the code")]
     UndeclaredCode,
     #[error("the number of bytes differs from the declared width")]
     WidthMismatch,
@@ -44,10 +44,10 @@ pub struct MissingExtensionValue {
 }
 
 impl Extensions {
-    /// A builder of extensions that `declaration` declares.
-    pub fn builder(declaration: Arc<ExtensionRecord>) -> ExtensionsBuilder {
+    /// A builder of extensions that `layout` declares.
+    pub fn builder(layout: Arc<ExtensionRecord>) -> ExtensionsBuilder {
         ExtensionsBuilder {
-            declaration,
+            layout,
             bytes: BytesMut::new(),
             set_entries: 0,
         }
@@ -93,7 +93,7 @@ impl ExtensionsBuilder {
     ///
     /// Fails with the first declared code that has no value.
     pub fn build(&mut self) -> Result<Extensions, MissingExtensionValue> {
-        let entries = self.declaration.entries();
+        let entries = self.layout.entries();
         let missing = (0..entries.len()).find(|&index| self.set_entries & 1 << index == 0);
         if let Some(index) = missing {
             let code = entries[index].code;
@@ -101,15 +101,15 @@ impl ExtensionsBuilder {
         }
         let bytes = self.bytes.split().freeze();
         self.set_entries = 0;
-        let declaration = self.declaration.clone();
-        Ok(Extensions { declaration, bytes })
+        let layout = self.layout.clone();
+        Ok(Extensions { layout, bytes })
     }
 
     /// Fills the bytes with `?` after a build. Filling them only when the next
     /// value is set lets the buffer be reclaimed once the extensions built
     /// from it are dropped.
     fn fill(&mut self) {
-        let last_entry = self.declaration.entries().last();
+        let last_entry = self.layout.entries().last();
         let length = last_entry.map_or(0, |entry| entry.range().end);
         if self.bytes.is_empty() {
             self.bytes.resize(length, b'?');
@@ -123,7 +123,7 @@ impl ExtensionsBuilder {
         code: Tlc,
         mut write: impl FnMut(&mut [u8]) -> Result<(), InvalidExtensionField>,
     ) -> Result<(), InvalidExtensionField> {
-        let entries = self.declaration.entries().iter().enumerate();
+        let entries = self.layout.entries().iter().enumerate();
         let mask = entries
             .filter(|(_, entry)| entry.code == code)
             .fold(0, |mask, (index, _)| mask | 1 << index);
@@ -132,7 +132,7 @@ impl ExtensionsBuilder {
         }
         self.fill();
         self.set_entries &= !mask;
-        let entries = self.declaration.entries().iter();
+        let entries = self.layout.entries().iter();
         for entry in entries.filter(|entry| entry.code == code) {
             let field = &mut self.bytes[entry.range()];
             write(field)?;

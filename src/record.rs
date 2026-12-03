@@ -47,13 +47,13 @@ pub enum Record {
     F(FRecord),
     G(GRecord),
     H(HRecord),
-    /// The declaration of the extensions of the B records that follow.
+    /// The layout of the extensions of the B records that follow.
     I(Arc<ExtensionRecord>),
-    /// The declaration of the extensions of the K records that follow.
+    /// The layout of the extensions of the K records that follow.
     J(Arc<ExtensionRecord>),
     K(KRecord),
     L(LRecord),
-    /// The declaration of the extensions of the N records that follow.
+    /// The layout of the extensions of the N records that follow.
     M(Arc<ExtensionRecord>),
     N(NRecord),
 }
@@ -157,16 +157,16 @@ fn check_raw_bytes(bytes: &[u8]) -> Result<(), InvalidRecord> {
 }
 
 /// The time and extensions of a K or N record, read from the bytes after the
-/// record letter with the extensions that `declaration` declares.
+/// record letter with the extensions that `layout` declares.
 fn parse_timed_extensions(
     bytes: &Bytes,
-    declaration: &Arc<ExtensionRecord>,
+    layout: &Arc<ExtensionRecord>,
     allow_length_mismatch: bool,
 ) -> Result<(Time, Extensions), LineErrorKind> {
     let time = bytes.first_chunk().and_then(parse_time);
     let time = time.ok_or(LineErrorKind::Malformed)?;
     let extensions = bytes.slice(6..);
-    let extensions = Extensions::parse(extensions, declaration, allow_length_mismatch)?;
+    let extensions = Extensions::parse(extensions, layout, allow_length_mismatch)?;
     Ok((time, extensions))
 }
 

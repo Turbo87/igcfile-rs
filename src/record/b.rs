@@ -73,10 +73,10 @@ impl BRecord {
     }
 
     /// The B record read from the bytes after the record letter, with the
-    /// extensions that `declaration` declares.
+    /// extensions that `layout` declares.
     pub(crate) fn parse(
         bytes: &Bytes,
-        declaration: &Arc<ExtensionRecord>,
+        layout: &Arc<ExtensionRecord>,
         policy: BRecordParsePolicy,
     ) -> Result<Self, LineErrorKind> {
         let fields = bytes.get(..FIXED_FIELDS_LENGTH);
@@ -87,7 +87,7 @@ impl BRecord {
         }
         let extensions = bytes.slice(FIXED_FIELDS_LENGTH..);
         let allow_mismatch = policy.allow_extension_length_mismatch;
-        let extensions = Extensions::parse(extensions, declaration, allow_mismatch)?;
+        let extensions = Extensions::parse(extensions, layout, allow_mismatch)?;
         Ok(record(extensions))
     }
 

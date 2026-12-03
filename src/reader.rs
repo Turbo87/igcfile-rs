@@ -21,12 +21,12 @@ pub struct Reader {
     position: usize,
     line_number: usize,
     policy: Policy,
-    /// The declaration of the last I record that wasn't a line error.
-    fix_declaration: Arc<ExtensionRecord>,
-    /// The declaration of the last J record that wasn't a line error.
-    data_declaration: Arc<ExtensionRecord>,
-    /// The declaration of the last M record that wasn't a line error.
-    more_data_declaration: Arc<ExtensionRecord>,
+    /// The layout of the last I record that wasn't a line error.
+    b_extension_layout: Arc<ExtensionRecord>,
+    /// The layout of the last J record that wasn't a line error.
+    k_extension_layout: Arc<ExtensionRecord>,
+    /// The layout of the last M record that wasn't a line error.
+    n_extension_layout: Arc<ExtensionRecord>,
     /// Whether a B record without a line error came before.
     after_first_fix: bool,
     dating: Dating,
@@ -98,7 +98,7 @@ pub enum Violation {
     DuplicateExtensionCodes,
     #[error("an extension byte position has 3 digits")]
     ThreeDigitBytePositions,
-    #[error("the length of the extensions differs from the declaration")]
+    #[error("the length of the extensions differs from the layout")]
     ExtensionLengthMismatch,
     #[error("the header record comes after the first B record")]
     HeadersAfterFirstFix,
@@ -117,9 +117,9 @@ impl Reader {
             position: 0,
             line_number: 0,
             policy,
-            fix_declaration: Arc::default(),
-            data_declaration: Arc::default(),
-            more_data_declaration: Arc::default(),
+            b_extension_layout: Arc::default(),
+            k_extension_layout: Arc::default(),
+            n_extension_layout: Arc::default(),
             after_first_fix: false,
             dating: Dating::default(),
         }
@@ -173,8 +173,8 @@ impl Reader {
         match content[0] {
             b'A' => self.read_a_record(&rest).map(Record::A),
             b'B' => {
-                let declaration = &self.fix_declaration;
-                BRecord::parse(&rest, declaration, policy.b_record()).map(Record::B)
+                let layout = &self.b_extension_layout;
+                BRecord::parse(&rest, layout, policy.b_record()).map(Record::B)
             }
             b'C' => CRecord::parse(&rest, policy.c_record()).map(Record::C),
             b'D' => DRecord::parse(&rest).map(Record::D),
@@ -190,9 +190,9 @@ impl Reader {
                 self.read_extension_record(&rest, first_byte).map(Record::J)
             }
             b'K' => {
-                let declaration = &self.data_declaration;
+                let layout = &self.k_extension_layout;
                 let allow_mismatch = policy.allow_extension_length_mismatch;
-                KRecord::parse(&rest, declaration, allow_mismatch).map(Record::K)
+                KRecord::parse(&rest, layout, allow_mismatch).map(Record::K)
             }
             b'L' => LRecord::parse(&rest, policy.l_record()).map(Record::L),
             b'M' => {
@@ -200,9 +200,9 @@ impl Reader {
                 self.read_extension_record(&rest, first_byte).map(Record::M)
             }
             b'N' => {
-                let declaration = &self.more_data_declaration;
+                let layout = &self.n_extension_layout;
                 let allow_mismatch = policy.allow_extension_length_mismatch;
-                NRecord::parse(&rest, declaration, allow_mismatch).map(Record::N)
+                NRecord::parse(&rest, layout, allow_mismatch).map(Record::N)
             }
             _ => Err(LineErrorKind::Malformed),
         }
@@ -244,9 +244,9 @@ impl Reader {
                 value: HValue::FlightDate(flight_date),
                 ..
             }) => self.dating.set_date(flight_date.date)?,
-            Record::I(declaration) => self.fix_declaration = declaration.clone(),
-            Record::J(declaration) => self.data_declaration = declaration.clone(),
-            Record::M(declaration) => self.more_data_declaration = declaration.clone(),
+            Record::I(layout) => self.b_extension_layout = layout.clone(),
+            Record::J(layout) => self.k_extension_layout = layout.clone(),
+            Record::M(layout) => self.n_extension_layout = layout.clone(),
             Record::A(_)
             | Record::C(_)
             | Record::D(_)

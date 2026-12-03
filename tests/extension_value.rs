@@ -7,8 +7,8 @@ use igcfile::{
 };
 
 fn extensions_of(entries: &[(Tlc, u8)], bytes: &[u8]) -> Extensions {
-    let declaration = ExtensionRecord::contiguous(entries.iter().copied()).unwrap();
-    Extensions::new_lenient(Arc::new(declaration), bytes.to_vec()).unwrap()
+    let layout = ExtensionRecord::contiguous(entries.iter().copied()).unwrap();
+    Extensions::new_lenient(Arc::new(layout), bytes.to_vec()).unwrap()
 }
 
 #[test]
