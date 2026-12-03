@@ -3,18 +3,24 @@
 A Rust crate for reading and writing [IGC](https://www.fai.org/sport/gliding)
 flight recorder files.
 
+Flight recorders in gliders and other aircraft write IGC files, which hold the
+position fixes of a flight and are used for competitions and badge claims.
+
 The file format is defined in the
 [IGC Specification](https://www.fai.org/sites/default/files/2026-12/IGC%20Specification%20V3.0%20-%202026-12-01.pdf)
-for IGC-approved flight recorders.
+for IGC-approved flight recorders. The crate follows amendment list AL10 of
+January 2026.
 
 ## Features
 
 - **Configurable strictness:** `Policy::strict()`, `Policy::lenient()` or any
-  mix of their settings. The reader reports each error and continues.
-- **Dating:** timestamps for every timed record, with configurable midnight
-  crossing detection and optional `jiff` and `time` support.
-- **Extensions:** typed values for the extensions of B, K and N records,
-  including LAD, LOD and TDS precision.
+  mix of their settings. The reader reports each malformed line or violation
+  and continues.
+- **Dating:** timestamps for every timed record after the `DTE` header,
+  including flights that cross midnight UTC, with optional `jiff` and `time`
+  support.
+- **Extensions:** typed values for the extensions of `B`, `K` and `N` records,
+  including `LAD`, `LOD` and `TDS` precision.
 
 The reader is tested against the test files of
 [go-igc](https://github.com/twpayne/go-igc) and was validated against tens of
@@ -22,7 +28,9 @@ thousands of real-world files during development.
 
 ## Usage
 
-Reading a file:
+Reading a file, whose input holds an `A` record, the `DTE` header with the date
+of the flight, an `I` record that declares a fix accuracy (`FXA`) extension of
+3 bytes, and two fixes that cross midnight UTC:
 
 ```rust
 use igcfile::{FixAccuracy, Policy, Reader, Record};
@@ -36,10 +44,11 @@ let input = b"AXXXABC\r\n\
 let mut fixes = Vec::new();
 for line in Reader::new(input.to_vec(), Policy::strict()) {
     let line = line?;
-    if let Record::B(fix) = &line.record {
-        let accuracy = fix.extensions.get::<FixAccuracy>();
-        fixes.push((line.timestamp.unwrap(), fix.lat(), fix.lon(), accuracy));
-    }
+    let (Record::B(fix), Some(timestamp)) = (&line.record, line.timestamp) else {
+        continue;
+    };
+    let accuracy = fix.extensions.get::<FixAccuracy>();
+    fixes.push((timestamp, fix.lat(), fix.lon(), accuracy));
 }
 
 assert_eq!(format!("{:?}", fixes[1].0), "2024-06-24 (+1) 00:00:04");
@@ -65,14 +74,18 @@ writer.write(&Record::H(HRecord::new(
     HSource::FlightRecorder,
     Some(Text::from_static("DATE")),
     HValue::FlightDate(FlightDate {
-        date: Date::new(2024, 6, 24).unwrap(),
+        date: Date::new(2024, 6, 24)?,
         flight_number: Some(1),
     }),
 )))?;
 
 assert_eq!(writer.into_inner(), b"AXXXABC\r\nHFDTEDATE:240624,01\r\n");
-# Ok::<(), igcfile::WriteError>(())
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+To write fixes with extensions, build them with `ExtensionsBuilder`. The writer
+rejects extensions whose layout differs from the last `I`, `J` or `M` record
+that it wrote for that record type.
 
 ## Cargo features
 
