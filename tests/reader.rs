@@ -206,8 +206,7 @@ fn byte_order_marks_are_errors() {
 #[test]
 fn bytes_outside_the_charset_violate_strict() {
     // The allowed bytes end at `}` (0x7D), so `~` is outside them too.
-    let policy = Policy::strict().allow_misplaced_a_record(true);
-    let lines = read(b"AXCSAAA-\xc4\r\nAXCSAAA-~\r\n", policy);
+    let lines = read(b"AXCSAAA-\xc4\r\nAXCSAAA-~\r\n", Policy::strict());
     let outside = |number| violation(number, Some(b'A'), Violation::BytesOutsideCharset);
     assert_eq!(lines, [outside(1), outside(2)]);
 }
