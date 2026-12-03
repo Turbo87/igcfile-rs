@@ -105,7 +105,7 @@ that it wrote for that record type.
 - [`rustigc`](https://crates.io/crates/rustigc) (Rust): an IGC toolbox with
   flight scoring, takeoff and landing detection, GeoJSON export, CLI tools and
   bindings for Python and WebAssembly.
-- [`github.com/twpayne/go-igc`](https://pkg.go.dev/github.com/twpayne/go-igc)
+- [`go-igc`](https://pkg.go.dev/github.com/twpayne/go-igc)
   (Go): a parser for real IGC files, including common deviations from the
   specification, with a client for the CIVL Open Validation Server.
 - [`aerofiles`](https://pypi.org/project/aerofiles/) (Python): readers and
