@@ -2,7 +2,10 @@
 name = "igcfile"
 version = "0.0.0"
 edition = "2024"
+description = "Reader and writer for IGC flight recorder files"
+repository = "https://github.com/Turbo87/igcfile-rs"
 license = "MIT OR Apache-2.0"
+include = ["/src/**/*", "/README.md", "/LICENSE-*"]
 
 [dependencies]
 bytes = "1.11.1"
