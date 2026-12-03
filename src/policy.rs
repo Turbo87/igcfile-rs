@@ -1,8 +1,11 @@
 use std::time::Duration;
 
 use crate::record::a::ARecordParsePolicy;
+use crate::record::b::BRecordParsePolicy;
+use crate::record::c::CRecordParsePolicy;
 use crate::record::extension::ExtensionRecordParsePolicy;
 use crate::record::h::HRecordParsePolicy;
+use crate::record::l::LRecordParsePolicy;
 
 /// The deviations from the IGC specification that a reader accepts.
 ///
@@ -19,7 +22,9 @@ pub struct Policy {
     pub(crate) allow_nonstandard_a_record_extra_data: bool,
     pub(crate) allow_nonstandard_codes: bool,
     pub(crate) allow_nonstandard_h_record_source: bool,
+    pub(crate) allow_l_record_without_source: bool,
     pub(crate) allow_negative_turnpoints: bool,
+    pub(crate) allow_uncarried_minutes: bool,
     pub(crate) allow_unparsable_known_headers: bool,
     pub(crate) allow_extension_gaps: bool,
     pub(crate) allow_duplicate_extension_codes: bool,
@@ -45,7 +50,9 @@ impl Policy {
             allow_nonstandard_a_record_extra_data: false,
             allow_nonstandard_codes: false,
             allow_nonstandard_h_record_source: false,
+            allow_l_record_without_source: false,
             allow_negative_turnpoints: false,
+            allow_uncarried_minutes: false,
             allow_unparsable_known_headers: false,
             allow_extension_gaps: false,
             allow_duplicate_extension_codes: false,
@@ -70,7 +77,9 @@ impl Policy {
             allow_nonstandard_a_record_extra_data: true,
             allow_nonstandard_codes: true,
             allow_nonstandard_h_record_source: true,
+            allow_l_record_without_source: true,
             allow_negative_turnpoints: true,
+            allow_uncarried_minutes: true,
             allow_unparsable_known_headers: true,
             allow_extension_gaps: true,
             allow_duplicate_extension_codes: true,
@@ -141,11 +150,27 @@ impl Policy {
         self
     }
 
+    /// An L record whose first three bytes aren't a code, such as
+    /// `L   FlyChart`, which the reader reads with no source.
+    pub const fn allow_l_record_without_source(mut self, allow: bool) -> Policy {
+        self.allow_l_record_without_source = allow;
+        self
+    }
+
     /// A C record declaration with a negative number of turnpoints, such as
     /// the `-2` that Filser, LXNAV and XCSoar recorders write for a task of
     /// only the takeoff and landing.
     pub const fn allow_negative_turnpoints(mut self, allow: bool) -> Policy {
         self.allow_negative_turnpoints = allow;
+        self
+    }
+
+    /// A latitude or longitude of a B record or C record point with minutes
+    /// of `60.000`, such as `00660000E`, which recorders from several
+    /// manufacturers write when rounding doesn't carry into the degrees. The
+    /// reader reads it as the next whole degree.
+    pub const fn allow_uncarried_minutes(mut self, allow: bool) -> Policy {
+        self.allow_uncarried_minutes = allow;
         self
     }
 
@@ -218,10 +243,28 @@ impl Policy {
             allow_nonstandard_extra_data: self.allow_nonstandard_a_record_extra_data,
         }
     }
+    pub(crate) const fn b_record(&self) -> BRecordParsePolicy {
+        BRecordParsePolicy {
+            allow_extension_length_mismatch: self.allow_extension_length_mismatch,
+            allow_uncarried_minutes: self.allow_uncarried_minutes,
+        }
+    }
+    pub(crate) const fn c_record(&self) -> CRecordParsePolicy {
+        CRecordParsePolicy {
+            allow_negative_turnpoints: self.allow_negative_turnpoints,
+            allow_uncarried_minutes: self.allow_uncarried_minutes,
+        }
+    }
     pub(crate) const fn h_record(&self) -> HRecordParsePolicy {
         HRecordParsePolicy {
             allow_nonstandard_source: self.allow_nonstandard_h_record_source,
             allow_unparsable_known_headers: self.allow_unparsable_known_headers,
+        }
+    }
+    pub(crate) const fn l_record(&self) -> LRecordParsePolicy {
+        LRecordParsePolicy {
+            allow_nonstandard_source: self.allow_nonstandard_codes,
+            allow_missing_source: self.allow_l_record_without_source,
         }
     }
     pub(crate) const fn extension_record(&self) -> ExtensionRecordParsePolicy {

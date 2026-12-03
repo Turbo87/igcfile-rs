@@ -1,0 +1,14 @@
+---
+source: tests/go_igc.rs
+expression: report(&bytes)
+input_file: tests/go-igc/PING.IGC
+---
+strict:
+  H Policy(NonstandardHRecordSource): 15 from line 5
+  A Policy(MisplacedARecord): 14 from line 137
+  H Policy(HeadersAfterFirstFix): 182 from line 138
+  I Policy(HeadersAfterFirstFix): 14 from line 152
+  B Policy(BackwardTimeStep): 626 from line 579
+  F Policy(BackwardTimeStep): 102 from line 586
+  blank Policy(BlankLine): 13 from line 1671
+lenient:

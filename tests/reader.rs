@@ -19,8 +19,8 @@ fn a_line(number: usize, record: ARecord) -> Item {
     untimed_line(number, record)
 }
 
-fn l_line(number: usize, source: &[u8], text: &'static str) -> Item {
-    let source = Tlc::new_lenient(source).unwrap();
+fn l_line(number: usize, source: Option<&[u8]>, text: &'static str) -> Item {
+    let source = source.map(|source| Tlc::new_lenient(source).unwrap());
     let text = Text::from_static(text);
     let record = Record::L(LRecord { source, text });
     untimed_line(number, record)
@@ -252,6 +252,7 @@ fn nonstandard_a_record_serials_violate_strict() {
     assert_eq!(read_a("ALXNRECOVERY", Policy::strict()), [serial()]);
     assert_eq!(read_a("AXBA2199023255552", Policy::strict()), [serial()]);
     assert_eq!(read_a("ALXVEOX_FLIGHT:D", Policy::strict()), [serial()]);
+    assert_eq!(read_a("AXSR", Policy::strict()), [serial()]);
 }
 
 #[test]
@@ -295,6 +296,7 @@ fn lenient_reads_nonstandard_a_records_on_a_best_effort_basis() {
     assert_lenient("ALXVEOX_FLIGHT:D", b"LXV", "EOX_FLIGHT:D", None, None);
     assert_lenient("AXBA2199023255552", b"XBA", "2199023255552", None, None);
     assert_lenient("ACAM000TA", b"CAM", "000TA", None, None);
+    assert_lenient("AXSR", b"XSR", "", None, None);
     assert_lenient("AXCSAAA-", b"XCS", "AAA", None, Some(""));
     assert_lenient("AXCSAAA-FLIGHT_2", b"XCS", "AAA", None, Some("FLIGHT_2"));
     assert_lenient("AXCSAB-C D-X1", b"XCS", "AB", None, Some("C D-X1"));
@@ -313,8 +315,8 @@ fn lenient_keeps_bytes_outside_the_charset() {
 }
 
 #[test]
-fn a_records_without_a_manufacturer_code_and_serial_are_malformed() {
-    for input in ["A", "AXC", "AXCS", "AXCS-X", "Axcs123", "AXCSFLIGHT:1"] {
+fn malformed_a_records_are_malformed_in_both_presets() {
+    for input in ["A", "AXC", "AXCS-X", "Axcs123", "AXCSFLIGHT:1"] {
         for policy in [Policy::strict(), Policy::lenient()] {
             let lines = read(format!("{input}\r\n").as_bytes(), policy);
             assert_eq!(lines, [malformed(1, b'A')], "{input}");
@@ -479,6 +481,20 @@ fn negative_turnpoint_counts_violate_strict() {
 }
 
 #[test]
+fn c_records_with_uncarried_minutes_violate_strict() {
+    let input = b"C5260000N00659999ETP1\r\nC5159999N00060000WTP2\r\n";
+    let uncarried = |number| violation(number, Some(b'C'), Violation::UncarriedMinutes);
+    assert_eq!(read(input, Policy::strict()), [uncarried(1), uncarried(2)]);
+    let longitude = (6.0 * 60_000.0 + 59_999.0) / 60_000.0;
+    let latitude = (51.0 * 60_000.0 + 59_999.0) / 60_000.0;
+    let expected = [
+        c_line(1, task_point(53.0, longitude, "TP1")),
+        c_line(2, task_point(latitude, -1.0, "TP2")),
+    ];
+    assert_eq!(read(input, Policy::lenient()), expected);
+}
+
+#[test]
 fn malformed_c_records_are_malformed_in_both_presets() {
     let lines = [
         "C",
@@ -493,6 +509,8 @@ fn malformed_c_records_are_malformed_in_both_presets() {
         "C5206343N00006198X",
         "C9100000N00006198W",
         "C5206343N18000001W",
+        "C5260001N00006198W",
+        "C9060000N00006198W",
     ];
     for line in lines {
         let input = format!("{line}\r\n");
@@ -541,9 +559,12 @@ fn reads_g_records_as_raw_bytes() {
 #[test]
 fn reads_l_records() {
     let policy = Policy::strict();
-    assert_eq!(read(b"LXCSa b\r\n", policy), [l_line(1, b"XCS", "a b")]);
-    assert_eq!(read(b"LXCM:\r\n", policy), [l_line(1, b"XCM", ":")]);
-    assert_eq!(read(b"LXCS\r\n", policy), [l_line(1, b"XCS", "")]);
+    assert_eq!(
+        read(b"LXCSa b\r\n", policy),
+        [l_line(1, Some(b"XCS"), "a b")]
+    );
+    assert_eq!(read(b"LXCM:\r\n", policy), [l_line(1, Some(b"XCM"), ":")]);
+    assert_eq!(read(b"LXCS\r\n", policy), [l_line(1, Some(b"XCS"), "")]);
 }
 
 #[test]
@@ -552,15 +573,22 @@ fn nonstandard_l_record_sources_violate_strict() {
     let nonstandard = violation(1, Some(b'L'), Violation::NonstandardCode);
     assert_eq!(read(input, Policy::strict()), [nonstandard]);
     let lines = read(input, Policy::lenient());
-    assert_eq!(lines, [l_line(1, b"CU:", ":HPPLTPILOT:Max")]);
+    assert_eq!(lines, [l_line(1, Some(b"CU:"), ":HPPLTPILOT:Max")]);
 }
 
 #[test]
-fn l_records_without_a_source_are_malformed() {
-    let input = b"L\r\nLCU\r\nLC U\r\n";
-    let expected = [1, 2, 3].map(|number| malformed(number, b'L'));
+fn l_records_without_a_source_violate_strict() {
+    let input = b"L\r\nLCU\r\nL   FlyChart\r\n";
+    let expected =
+        [1, 2, 3].map(|number| violation(number, Some(b'L'), Violation::LRecordWithoutSource));
     assert_eq!(read(input, Policy::strict()), expected);
-    assert_eq!(read(input, Policy::lenient()), expected);
+    let lines = read(input, Policy::lenient());
+    let expected = [
+        l_line(1, None, ""),
+        l_line(2, None, "CU"),
+        l_line(3, None, "   FlyChart"),
+    ];
+    assert_eq!(lines, expected);
 }
 
 #[test]
@@ -720,9 +748,11 @@ fn b_records_with_invalid_values_are_malformed() {
         "B1160005206343N00006198WA0058700558",
         "B1101605206343N00006198WA0058700558",
         "B1101359000001N00006198WA0058700558",
-        "B1101355260000N00006198WA0058700558",
+        "B1101355260001N00006198WA0058700558",
+        "B1101359060000N00006198WA0058700558",
         "B1101355206343N18000001WA0058700558",
-        "B1101355206343N00060000WA0058700558",
+        "B1101355206343N00060001WA0058700558",
+        "B1101355206343N18060000WA0058700558",
         "B1101355206343X00006198WA0058700558",
         "B1101355206343N00006198XA0058700558",
         "B1101355206343N00006198WX0058700558",
@@ -732,6 +762,34 @@ fn b_records_with_invalid_values_are_malformed() {
         let lines = read(format!("{line}\r\n").as_bytes(), Policy::lenient());
         assert_eq!(lines, [malformed(1, b'B')], "{line}");
     }
+}
+
+#[test]
+fn b_records_with_uncarried_minutes_violate_strict() {
+    let input = dated(concat!(
+        "B1101355260000N00659999EA0058700558\r\n",
+        "B1101365159999N00060000WA0058700558\r\n",
+        "B1101378960000S17960000EA0058700558\r\n",
+    ));
+    let uncarried = |number| violation(number, Some(b'B'), Violation::UncarriedMinutes);
+    let expected = [dte_line(1), uncarried(2), uncarried(3), uncarried(4)];
+    assert_eq!(read(input.as_bytes(), Policy::strict()), expected);
+    let fix = |second, latitude, longitude| BRecord {
+        time: Time::new(11, 1, second).unwrap(),
+        latitude,
+        longitude,
+        valid: true,
+        pressure_altitude: 587,
+        gnss_altitude: 558,
+        extensions: Extensions::default(),
+    };
+    let expected = [
+        dte_line(1),
+        b_line(2, fix(35, 53.0, (6.0 * 60_000.0 + 59_999.0) / 60_000.0)),
+        b_line(3, fix(36, (51.0 * 60_000.0 + 59_999.0) / 60_000.0, -1.0)),
+        b_line(4, fix(37, -90.0, 180.0)),
+    ];
+    assert_eq!(read(input.as_bytes(), Policy::lenient()), expected);
 }
 
 #[test]

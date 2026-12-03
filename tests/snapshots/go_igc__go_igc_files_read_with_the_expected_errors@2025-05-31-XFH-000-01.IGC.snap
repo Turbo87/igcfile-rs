@@ -1,0 +1,7 @@
+---
+source: tests/go_igc.rs
+expression: report(&bytes)
+input_file: tests/go-igc/2025-05-31-XFH-000-01.IGC
+---
+strict:
+lenient:

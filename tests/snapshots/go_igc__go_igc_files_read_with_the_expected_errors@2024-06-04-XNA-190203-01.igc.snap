@@ -1,0 +1,7 @@
+---
+source: tests/go_igc.rs
+expression: report(&bytes)
+input_file: tests/go-igc/2024-06-04-XNA-190203-01.igc
+---
+strict:
+lenient:

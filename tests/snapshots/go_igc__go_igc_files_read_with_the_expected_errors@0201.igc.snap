@@ -1,0 +1,9 @@
+---
+source: tests/go_igc.rs
+expression: report(&bytes)
+input_file: tests/go-igc/0201.igc
+---
+strict:
+  A Policy(NonstandardARecordSerial): 1 from line 1
+  B Policy(ExtensionLengthMismatch): 739 from line 16
+lenient:

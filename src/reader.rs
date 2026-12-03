@@ -83,8 +83,12 @@ pub enum Violation {
     NonstandardCode,
     #[error("the H record source isn't `F` or `O`")]
     NonstandardHRecordSource,
+    #[error("the L record doesn't start with a three-letter code")]
+    LRecordWithoutSource,
     #[error("the number of turnpoints of the C record is negative")]
     NegativeTurnpoints,
+    #[error("the minutes of the coordinate are 60.000")]
+    UncarriedMinutes,
     #[error("the DTE, TZN or FXA value doesn't parse")]
     UnparsableKnownHeader,
     #[error("the extensions aren't back to back from the first byte after the fixed fields")]
@@ -154,10 +158,9 @@ impl Reader {
             b'A' => self.read_a_record(&rest).map(Record::A),
             b'B' => {
                 let declaration = &self.fix_declaration;
-                let allow_mismatch = policy.allow_extension_length_mismatch;
-                BRecord::parse(&rest, declaration, allow_mismatch).map(Record::B)
+                BRecord::parse(&rest, declaration, policy.b_record()).map(Record::B)
             }
-            b'C' => CRecord::parse(&rest, policy.allow_negative_turnpoints).map(Record::C),
+            b'C' => CRecord::parse(&rest, policy.c_record()).map(Record::C),
             b'D' => DRecord::parse(&rest).map(Record::D),
             b'E' => ERecord::parse(&rest, policy.allow_nonstandard_codes).map(Record::E),
             b'F' => FRecord::parse(&rest).map(Record::F),
@@ -175,7 +178,7 @@ impl Reader {
                 let allow_mismatch = policy.allow_extension_length_mismatch;
                 KRecord::parse(&rest, declaration, allow_mismatch).map(Record::K)
             }
-            b'L' => LRecord::parse(&rest, policy.allow_nonstandard_codes).map(Record::L),
+            b'L' => LRecord::parse(&rest, policy.l_record()).map(Record::L),
             b'M' => {
                 let first_byte = FIRST_EXTENSION_BYTE_AFTER_TIME;
                 self.read_extension_record(&rest, first_byte).map(Record::M)

@@ -2,7 +2,7 @@ use std::io;
 
 use bytes::Bytes;
 
-use super::b::{POSITION_LENGTH, Position, parse_position};
+use super::b::{POSITION_LENGTH, Position, has_uncarried_minutes, parse_position};
 use super::{
     check_time, has_two_digit_year, number, parse_date, parse_time, write_date, write_time,
 };
@@ -18,6 +18,13 @@ const DECLARATION_LENGTH: usize = 24;
 pub enum CRecord {
     Declaration(TaskDeclaration),
     Point(TaskPoint),
+}
+
+/// The deviations from the specification that [`CRecord::parse()`] accepts.
+#[derive(Debug, Clone, Copy)]
+pub struct CRecordParsePolicy {
+    pub allow_negative_turnpoints: bool,
+    pub allow_uncarried_minutes: bool,
 }
 
 /// The first line of a C record.
@@ -50,16 +57,16 @@ pub struct TaskPoint {
 impl CRecord {
     /// The C record read from the bytes after the record letter. A latitude
     /// hemisphere letter at its position marks a task point.
-    pub(crate) fn parse(
-        bytes: &Bytes,
-        allow_negative_turnpoints: bool,
-    ) -> Result<Self, LineErrorKind> {
+    pub(crate) fn parse(bytes: &Bytes, policy: CRecordParsePolicy) -> Result<Self, LineErrorKind> {
         if let Some(b'N' | b'S') = bytes.get(7) {
             let point = TaskPoint::parse(bytes).ok_or(LineErrorKind::Malformed)?;
+            if has_uncarried_minutes(&bytes[..POSITION_LENGTH]) && !policy.allow_uncarried_minutes {
+                return Err(LineErrorKind::Policy(Violation::UncarriedMinutes));
+            }
             return Ok(CRecord::Point(point));
         }
         let declaration = TaskDeclaration::parse(bytes).ok_or(LineErrorKind::Malformed)?;
-        if declaration.turnpoints < 0 && !allow_negative_turnpoints {
+        if declaration.turnpoints < 0 && !policy.allow_negative_turnpoints {
             return Err(LineErrorKind::Policy(Violation::NegativeTurnpoints));
         }
         Ok(CRecord::Declaration(declaration))

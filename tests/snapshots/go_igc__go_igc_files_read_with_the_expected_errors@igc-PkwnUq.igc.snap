@@ -1,0 +1,72 @@
+---
+source: tests/go_igc.rs
+expression: report(&bytes)
+input_file: tests/go-igc/igc-PkwnUq.igc
+---
+strict:
+  A Policy(NonCrlfLineEnding): 1 from line 1
+  H Policy(NonCrlfLineEnding): 14 from line 2
+  I Policy(NonCrlfLineEnding): 1 from line 16
+  B Policy(NonCrlfLineEnding): 891 from line 17
+  G Policy(NonCrlfLineEnding): 4 from line 908
+lenient:
+  line 197 B Malformed
+  line 198 B Malformed
+  line 199 B Malformed
+  line 200 B Malformed
+  line 201 B Malformed
+  line 202 B Malformed
+  line 203 B Malformed
+  line 204 B Malformed
+  line 205 B Malformed
+  line 206 B Malformed
+  line 207 B Malformed
+  line 208 B Malformed
+  line 209 B Malformed
+  line 210 B Malformed
+  line 211 B Malformed
+  line 212 B Malformed
+  line 213 B Malformed
+  line 214 B Malformed
+  line 215 B Malformed
+  line 216 B Malformed
+  line 217 B Malformed
+  line 218 B Malformed
+  line 219 B Malformed
+  line 220 B Malformed
+  line 221 B Malformed
+  line 222 B Malformed
+  line 223 B Malformed
+  line 224 B Malformed
+  line 225 B Malformed
+  line 226 B Malformed
+  line 227 B Malformed
+  line 228 B Malformed
+  line 229 B Malformed
+  line 230 B Malformed
+  line 231 B Malformed
+  line 232 B Malformed
+  line 233 B Malformed
+  line 234 B Malformed
+  line 235 B Malformed
+  line 236 B Malformed
+  line 237 B Malformed
+  line 238 B Malformed
+  line 239 B Malformed
+  line 240 B Malformed
+  line 241 B Malformed
+  line 242 B Malformed
+  line 243 B Malformed
+  line 244 B Malformed
+  line 245 B Malformed
+  line 246 B Malformed
+  line 247 B Malformed
+  line 248 B Malformed
+  line 249 B Malformed
+  line 250 B Malformed
+  line 251 B Malformed
+  line 252 B Malformed
+  line 253 B Malformed
+  line 254 B Malformed
+  line 255 B Malformed
+  line 256 B Malformed

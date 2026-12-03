@@ -1,0 +1,8 @@
+---
+source: tests/go_igc.rs
+expression: report(&bytes)
+input_file: tests/go-igc/2024-06-16-XCT-RCL-01.igc
+---
+strict:
+  A Policy(NonstandardARecordSerial): 1 from line 1
+lenient:

@@ -1,0 +1,9 @@
+---
+source: tests/go_igc.rs
+expression: report(&bytes)
+input_file: tests/go-igc/2024-10-05_14.41_UETLIBERG_TOM-PAYNE_bg-8886_1001.igc
+---
+strict:
+  A Policy(NonstandardARecordSerial): 1 from line 1
+  G Policy(NonCrlfLineEnding): 1 from line 5079
+lenient:

@@ -1,0 +1,9 @@
+---
+source: tests/go_igc.rs
+expression: report(&bytes)
+input_file: tests/go-igc/0026.igc
+---
+strict:
+  B Policy(BackwardTimeStep): 1 from line 44
+  F Policy(BackwardTimeStep): 1 from line 45
+lenient:

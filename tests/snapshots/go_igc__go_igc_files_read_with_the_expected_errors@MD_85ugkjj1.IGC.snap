@@ -1,0 +1,16 @@
+---
+source: tests/go_igc.rs
+expression: report(&bytes)
+input_file: tests/go-igc/MD_85ugkjj1.IGC
+---
+strict:
+  A Policy(NonCrlfLineEnding): 1 from line 1
+  H Policy(NonCrlfLineEnding): 14 from line 2
+  I Policy(NonCrlfLineEnding): 1 from line 16
+  C Policy(NonCrlfLineEnding): 2 from line 17
+  L Policy(NonCrlfLineEnding): 9271 from line 19
+  B Policy(NonCrlfLineEnding): 8924 from line 52
+  F Policy(NonCrlfLineEnding): 62 from line 72
+  G Policy(NonCrlfLineEnding): 2 from line 18260
+lenient:
+  line 18 C Malformed
