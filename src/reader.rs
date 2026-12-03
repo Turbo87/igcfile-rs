@@ -249,7 +249,7 @@ pub enum Violation {
     /// extensions.
     ///
     /// [`Policy::allow_extension_gaps()`] allows it.
-    #[error("the extensions aren't back to back from the first byte after the fixed fields")]
+    #[error("the extensions aren't back to back from the first byte after the basic data")]
     ExtensionGaps,
     /// An `I`, `J` or `M` record declares a TLC twice.
     ///
@@ -283,7 +283,7 @@ pub enum Violation {
     /// [`DTE` header](crate::FlightDate).
     ///
     /// No setting allows it, because the reader has no date for the record.
-    #[error("the timed record comes before the DTE line")]
+    #[error("the timed record comes before the DTE header")]
     TimedRecordBeforeDate,
     /// A `DTE` header gives a different date from the last accepted `DTE`
     /// header, with no fix between them.

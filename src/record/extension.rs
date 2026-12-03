@@ -137,7 +137,7 @@ pub enum InvalidExtensionRecord {
     /// The entries do not follow each other with no gaps from offset 0.
     ///
     /// Only [`ExtensionRecord::new()`] returns it.
-    #[error("the extensions aren't back to back from the first byte after the fixed fields")]
+    #[error("the extensions aren't back to back from the first byte after the basic data")]
     Gap,
     /// Two entries have the same TLC.
     ///
