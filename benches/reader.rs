@@ -33,7 +33,10 @@ fn read(c: &mut Criterion) {
 
         group.bench_function("igc", |b| {
             b.iter(|| {
-                for record in igc::parse_records(black_box(content)) {
+                // Real input first has to pass the UTF-8 check of `str`, as in
+                // `read_to_string()`.
+                let content = str::from_utf8(black_box(&bytes)).unwrap();
+                for record in igc::parse_records(content) {
                     let _ = black_box(record);
                 }
             });
