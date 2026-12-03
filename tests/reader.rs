@@ -807,6 +807,25 @@ fn b_records_with_misformatted_numbers_are_malformed() {
     }
 }
 
+#[test]
+fn b_records_with_a_non_digit_in_a_number_are_malformed() {
+    let letters = [14, 23, 24];
+    let altitude_starts = [25, 30];
+    for position in (1..FIX.len()).filter(|position| !letters.contains(position)) {
+        let mut bytes = vec![b' ', b'/', b':', b'A', b'\x7d'];
+        if !altitude_starts.contains(&position) {
+            bytes.push(b'-');
+        }
+        for byte in bytes {
+            let mut line = FIX.as_bytes().to_vec();
+            line[position] = byte;
+            line.extend(b"\r\n");
+            let lines = read(&line, Policy::lenient());
+            assert_eq!(lines, [malformed(1, b'B')], "{}", line.escape_ascii());
+        }
+    }
+}
+
 fn i_line(number: usize, entries: &[(Tlc, u8, u8)]) -> Item {
     let entries = entries.iter().map(|&(code, offset, width)| ExtensionEntry {
         code,
