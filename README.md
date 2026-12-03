@@ -89,18 +89,18 @@ assert_eq!(writer.into_inner(), b"AXXXABC\r\nHFDTEDATE:240624,01\r\n");
 - [`igc_parser`](https://crates.io/crates/igc_parser) (Rust): a high-level
   parser with owned records and a builder that parses only the record types
   the caller asks for.
-- [rustigc](https://github.com/jbrun3t/rustigc) (Rust): an IGC toolbox with
+- [`rustigc`](https://crates.io/crates/rustigc) (Rust): an IGC toolbox with
   flight scoring, takeoff and landing detection, GeoJSON export, CLI tools and
   bindings for Python and WebAssembly.
-- [go-igc](https://github.com/twpayne/go-igc) (Go): a parser for real IGC
-  files, including common deviations from the specification, with a client
-  for the CIVL Open Validation Server.
-- [aerofiles](https://github.com/Turbo87/aerofiles) (Python): readers and
+- [`github.com/twpayne/go-igc`](https://pkg.go.dev/github.com/twpayne/go-igc)
+  (Go): a parser for real IGC files, including common deviations from the
+  specification, with a client for the CIVL Open Validation Server.
+- [`aerofiles`](https://pypi.org/project/aerofiles/) (Python): readers and
   writers for IGC files and other aviation formats such as OpenAir, SeeYou CUP
   and AIXM.
-- [igc-parser](https://github.com/Turbo87/igc-parser) (JavaScript): a parser
-  that turns an IGC file into one object with the flight metadata, task and
-  fixes.
+- [`igc-parser`](https://www.npmjs.com/package/igc-parser) (JavaScript): a
+  parser that turns an IGC file into one object with the flight metadata, task
+  and fixes.
 
 ## License
 
