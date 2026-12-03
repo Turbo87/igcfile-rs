@@ -150,7 +150,7 @@ impl Reader {
         if !crlf && !policy.allow_non_crlf_line_endings {
             return Err(LineErrorKind::Policy(Violation::NonCrlfLineEnding));
         }
-        if content.iter().any(|&byte| byte > 0x7d) && !policy.allow_bytes_outside_charset {
+        if !policy.allow_bytes_outside_charset && content.iter().any(|&byte| byte > 0x7d) {
             return Err(LineErrorKind::Policy(Violation::BytesOutsideCharset));
         }
         let rest = content.slice(1..);
