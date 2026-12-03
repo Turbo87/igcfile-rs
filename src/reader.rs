@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -124,10 +125,11 @@ impl Reader {
         }
     }
 
-    /// The content of the next line and whether it ends with CRLF.
+    /// The range of the content of the next line in the input and whether it
+    /// ends with CRLF.
     ///
     /// Any run of CRs, optionally followed by one LF, ends a line.
-    fn next_line(&mut self) -> Option<(Bytes, bool)> {
+    fn next_line(&mut self) -> Option<(Range<usize>, bool)> {
         let rest = &self.input[self.position..];
         if rest.is_empty() {
             return None;
@@ -137,13 +139,15 @@ impl Reader {
         let ending = &rest[end..];
         let crs = ending.iter().take_while(|&&byte| byte == b'\r').count();
         let lf = usize::from(ending.get(crs) == Some(&b'\n'));
-        let content = self.input.slice(self.position..self.position + end);
+        let content = self.position..self.position + end;
         self.position += end + crs + lf;
         Some((content, crs == 1 && lf == 1))
     }
 
-    fn read_record(&self, content: &Bytes, crlf: bool) -> Result<Record, LineErrorKind> {
+    /// The record of the line at `range` in the input, which isn't blank.
+    fn read_record(&self, range: Range<usize>, crlf: bool) -> Result<Record, LineErrorKind> {
         let policy = &self.policy;
+        let content = &self.input[range.clone()];
         let (min, max) = content
             .iter()
             .fold((u8::MAX, u8::MIN), |(min, max), &byte| {
@@ -158,7 +162,7 @@ impl Reader {
         if max > 0x7d && !policy.allow_bytes_outside_charset {
             return Err(LineErrorKind::Policy(Violation::BytesOutsideCharset));
         }
-        let rest = content.slice(1..);
+        let rest = self.input.slice(range.start + 1..range.end);
         match content[0] {
             b'A' => self.read_a_record(&rest).map(Record::A),
             b'B' => {
@@ -267,14 +271,14 @@ impl Iterator for Reader {
                 record_type,
                 kind,
             };
-            let Some(&record_type) = content.first() else {
+            let Some(&record_type) = self.input[content.clone()].first() else {
                 if self.policy.allow_blank_lines {
                     continue;
                 }
                 let blank = LineErrorKind::Policy(Violation::BlankLine);
                 return Some(Err(error(None, blank)));
             };
-            let line = self.read_record(&content, crlf).and_then(|record| {
+            let line = self.read_record(content, crlf).and_then(|record| {
                 let timestamp = self.track_record(&record)?;
                 Ok(Line {
                     number,
