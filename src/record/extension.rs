@@ -218,7 +218,7 @@ impl Extensions {
         declaration: &Arc<ExtensionRecord>,
         allow_length_mismatch: bool,
     ) -> Result<Extensions, LineErrorKind> {
-        let extensions = Extensions::new_lenient(declaration.clone(), bytes);
+        let extensions = Extensions::new_without_control_bytes(declaration.clone(), bytes);
         let extensions = extensions.map_err(|_| LineErrorKind::Malformed)?;
         if !extensions.has_declared_length() && !allow_length_mismatch {
             return Err(LineErrorKind::Policy(Violation::ExtensionLengthMismatch));
@@ -250,6 +250,15 @@ impl Extensions {
         if bytes.iter().any(|&byte| byte < 0x20) {
             return Err(InvalidExtensions::ControlByte);
         }
+        Extensions::new_without_control_bytes(declaration, bytes)
+    }
+
+    /// Like [`Extensions::new_lenient()`] for bytes that hold no control
+    /// bytes, which the reader has already checked for the whole line.
+    fn new_without_control_bytes(
+        declaration: Arc<ExtensionRecord>,
+        bytes: Bytes,
+    ) -> Result<Extensions, InvalidExtensions> {
         let extensions = Extensions { declaration, bytes };
         let digits = extensions
             .iter()
