@@ -1,0 +1,149 @@
+use std::io;
+use std::str::FromStr;
+use std::sync::Arc;
+
+use bytes::Bytes;
+
+use crate::{Date, InvalidRecord, LineErrorKind, Time, WriteError};
+
+pub mod a;
+pub mod b;
+pub mod c;
+pub mod d;
+pub mod e;
+pub mod extension;
+pub mod f;
+pub mod g;
+pub mod h;
+pub mod k;
+pub mod l;
+pub mod n;
+
+pub use a::ARecord;
+pub use b::{BRecord, split_latitude, split_longitude};
+pub use c::{CRecord, TaskDeclaration, TaskPoint};
+pub use d::DRecord;
+pub use e::ERecord;
+pub use extension::{
+    EngineNoiseLevel, ExtensionEntry, ExtensionRecord, ExtensionValue, Extensions,
+    ExtensionsBuilder, FixAccuracy, GroundSpeed, InvalidExtensionField, InvalidExtensionRecord,
+    InvalidExtensionValue, InvalidExtensions, MissingExtensionValue, OutsideAirTemperature,
+    TotalEnergyVario, TrueAirspeed, TrueTrack, VerticalAcceleration, WindDirection, WindSpeed,
+};
+pub use f::FRecord;
+pub use g::GRecord;
+pub use h::{AltitudeDatum, FlightDate, HRecord, HSource, HValue};
+pub use k::KRecord;
+pub use l::LRecord;
+pub use n::NRecord;
+
+/// A record of an IGC file, named by the letter that starts its line.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Record {
+    A(ARecord),
+    B(BRecord),
+    C(CRecord),
+    D(DRecord),
+    E(ERecord),
+    F(FRecord),
+    G(GRecord),
+    H(HRecord),
+    /// The declaration of the extensions of the B records that follow.
+    I(Arc<ExtensionRecord>),
+    /// The declaration of the extensions of the K records that follow.
+    J(Arc<ExtensionRecord>),
+    K(KRecord),
+    L(LRecord),
+    /// The declaration of the extensions of the N records that follow.
+    M(Arc<ExtensionRecord>),
+    N(NRecord),
+}
+
+/// The number that `digits` spell, or `None` unless they are all ASCII digits.
+pub fn number<T: FromStr>(digits: &[u8]) -> Option<T> {
+    if !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    str::from_utf8(digits).ok()?.parse().ok()
+}
+
+/// The first year that a two-digit year stands for, which reads `93` as 1993
+/// and `92` as 2092. The first IGC specification dates from 1993.
+const FIRST_YEAR: u16 = 1993;
+
+/// The date of a `DDMMYY` field.
+fn parse_date(field: &[u8; 6]) -> Option<Date> {
+    let [day, month, year] = [&field[..2], &field[2..4], &field[4..]].map(number::<u8>);
+    let year = u16::from(year?);
+    let century = if year >= FIRST_YEAR % 100 { 1900 } else { 2000 };
+    Date::new(century + year, month?, day?).ok()
+}
+
+/// Whether a `DDMMYY` field can hold the year of the date.
+fn has_two_digit_year(date: Date) -> bool {
+    (FIRST_YEAR..FIRST_YEAR + 100).contains(&date.year())
+}
+
+/// Writes the `DDMMYY` field of a date for which [`has_two_digit_year()`]
+/// holds.
+fn write_date(out: &mut impl io::Write, date: Date) -> io::Result<()> {
+    let year = date.year() % 100;
+    write!(out, "{:02}{:02}{year:02}", date.day(), date.month())
+}
+
+/// The time of an `HHMMSS` field.
+fn parse_time(field: &[u8; 6]) -> Option<Time> {
+    let [hour, minute, second] = [&field[..2], &field[2..4], &field[4..6]].map(number);
+    Time::new(hour?, minute?, second?).ok()
+}
+
+/// Fails for a time with a fraction of a second, which an `HHMMSS` field can't
+/// hold.
+fn check_time(time: Time) -> Result<(), InvalidRecord> {
+    if time.nanosecond() != 0 {
+        return Err(InvalidRecord::FractionalSecond);
+    }
+    Ok(())
+}
+
+/// Fails for raw bytes below 0x20, such as a CR or LF that would break the
+/// line.
+fn check_raw_bytes(bytes: &[u8]) -> Result<(), InvalidRecord> {
+    if bytes.iter().any(|&byte| byte < 0x20) {
+        return Err(InvalidRecord::ControlBytes);
+    }
+    Ok(())
+}
+
+/// The time and extensions of a K or N record, read from the bytes after the
+/// record letter with the extensions that `declaration` declares.
+fn parse_timed_extensions(
+    bytes: &Bytes,
+    declaration: &Arc<ExtensionRecord>,
+    allow_length_mismatch: bool,
+) -> Result<(Time, Extensions), LineErrorKind> {
+    let time = bytes.first_chunk().and_then(parse_time);
+    let time = time.ok_or(LineErrorKind::Malformed)?;
+    let extensions = bytes.slice(6..);
+    let extensions = Extensions::parse(extensions, declaration, allow_length_mismatch)?;
+    Ok((time, extensions))
+}
+
+/// Writes a K or N record with its record letter.
+fn write_timed_extensions(
+    out: &mut impl io::Write,
+    letter: u8,
+    time: Time,
+    extensions: &Extensions,
+) -> Result<(), WriteError> {
+    check_time(time)?;
+    out.write_all(&[letter])?;
+    write_time(out, time)?;
+    Ok(out.write_all(extensions.as_bytes())?)
+}
+
+/// Writes the `HHMMSS` field of the time, without its fraction of a second.
+fn write_time(out: &mut impl io::Write, time: Time) -> io::Result<()> {
+    let (hour, minute, second) = (time.hour(), time.minute(), time.second());
+    write!(out, "{hour:02}{minute:02}{second:02}")
+}

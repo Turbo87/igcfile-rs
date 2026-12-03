@@ -1,0 +1,592 @@
+use std::assert_matches;
+use std::sync::Arc;
+
+use bytes::Bytes;
+use igcfile::{
+    ARecord, AltitudeDatum, BRecord, CRecord, DRecord, Date, ERecord, ExtensionEntry,
+    ExtensionRecord, Extensions, FRecord, FlightDate, GRecord, HRecord, HSource, HValue,
+    InvalidRecord, KRecord, LRecord, NRecord, Record, TaskDeclaration, TaskPoint, Text, Time, Tlc,
+    WriteError, Writer, split_latitude, split_longitude,
+};
+
+fn a_record(
+    serial: &'static str,
+    flight_number: Option<u8>,
+    extra_data: Option<&'static str>,
+) -> Record {
+    Record::A(ARecord {
+        manufacturer: Tlc::new(*b"LXV"),
+        serial: Text::from_static(serial),
+        flight_number,
+        extra_data: extra_data.map(Text::from_static),
+    })
+}
+
+fn h_record(source: HSource, friendly_name: Option<&'static str>, value: HValue) -> Record {
+    let friendly_name = friendly_name.map(Text::from_static);
+    Record::H(HRecord::new(source, friendly_name, value))
+}
+
+fn write(record: &Record) -> Vec<u8> {
+    let mut writer = Writer::new(Vec::new());
+    writer.write(record).unwrap();
+    writer.into_inner()
+}
+
+/// The error for a record that the writer rejects, after checking that it
+/// wrote nothing of it.
+#[track_caller]
+fn rejection(record: &Record) -> WriteError {
+    let mut writer = Writer::new(Vec::new());
+    let error = writer.write(record).unwrap_err();
+    assert_eq!(writer.into_inner(), b"");
+    error
+}
+
+#[test]
+fn writes_a_records_with_crlf() {
+    assert_eq!(write(&a_record("AAA", None, None)), b"ALXVAAA\r\n");
+    let record = a_record("200851", None, Some("X1"));
+    assert_eq!(write(&record), b"ALXV200851-X1\r\n");
+    let record = a_record("FBT", Some(1), None);
+    assert_eq!(write(&record), b"ALXVFBTFLIGHT:1\r\n");
+    let record = a_record("AB", Some(21), Some("C D"));
+    assert_eq!(write(&record), b"ALXVABFLIGHT:21-C D\r\n");
+}
+
+fn e_record(time: Time) -> Record {
+    Record::E(ERecord {
+        time,
+        code: Tlc::new(*b"ATS"),
+        text: Text::from_static("102312"),
+    })
+}
+
+#[test]
+fn writes_e_records_with_crlf() {
+    let record = e_record(Time::new(10, 45, 33).unwrap());
+    assert_eq!(write(&record), b"E104533ATS102312\r\n");
+}
+
+#[test]
+fn rejects_e_records_with_a_fraction_of_a_second() {
+    let time = Time::new(10, 45, 33).unwrap().with_nanosecond(1).unwrap();
+    let fraction = InvalidRecord::FractionalSecond;
+    assert_matches!(rejection(&e_record(time)), WriteError::Invalid(error) if error == fraction);
+}
+
+fn f_record(time: Time, satellites: &'static [u8]) -> Record {
+    let satellites = Bytes::from_static(satellites);
+    Record::F(FRecord { time, satellites })
+}
+
+#[test]
+fn writes_f_records_with_crlf() {
+    let record = f_record(Time::new(10, 45, 33).unwrap(), b"0102");
+    assert_eq!(write(&record), b"F1045330102\r\n");
+}
+
+#[test]
+fn rejects_f_records_with_a_fraction_of_a_second() {
+    let time = Time::new(10, 45, 33).unwrap().with_nanosecond(1).unwrap();
+    let fraction = InvalidRecord::FractionalSecond;
+    let record = f_record(time, b"0102");
+    assert_matches!(rejection(&record), WriteError::Invalid(error) if error == fraction);
+}
+
+#[test]
+fn rejects_f_records_with_control_bytes() {
+    let time = Time::new(10, 45, 33).unwrap();
+    for satellites in [&b"01\r\n"[..], b"0\x002", b"\t"] {
+        let control = InvalidRecord::ControlBytes;
+        let record = f_record(time, satellites);
+        assert_matches!(rejection(&record), WriteError::Invalid(error) if error == control);
+    }
+}
+
+fn declaration_record() -> TaskDeclaration {
+    TaskDeclaration {
+        date: Date::new(2026, 1, 10).unwrap(),
+        time: Time::new(1, 41, 9).unwrap(),
+        flight_date: None,
+        task_number: 7,
+        turnpoints: 1,
+        text: Text::from_static("Task 1"),
+    }
+}
+
+#[test]
+fn writes_c_records_with_crlf() {
+    let declaration = CRecord::Declaration(declaration_record());
+    assert_eq!(
+        write(&Record::C(declaration)),
+        b"C100126014109000000000701Task 1\r\n"
+    );
+    let negative = CRecord::Declaration(TaskDeclaration {
+        turnpoints: -2,
+        ..declaration_record()
+    });
+    let line = b"C1001260141090000000007-2Task 1\r\n";
+    assert_eq!(write(&Record::C(negative)), line);
+    let flight_date = Date::new(2026, 1, 11).ok();
+    let declaration = CRecord::Declaration(TaskDeclaration {
+        flight_date,
+        ..declaration_record()
+    });
+    let line = b"C100126014109110126000701Task 1\r\n";
+    assert_eq!(write(&Record::C(declaration)), line);
+    let point = CRecord::Point(TaskPoint {
+        latitude: -33.5,
+        longitude: -0.1033,
+        name: Text::from_static("Start"),
+    });
+    assert_eq!(write(&Record::C(point)), b"C3330000S00006198WStart\r\n");
+}
+
+#[test]
+fn rejects_c_records_that_the_line_cant_hold() {
+    let cases = [
+        (
+            TaskDeclaration {
+                date: Date::new(2093, 1, 1).unwrap(),
+                ..declaration_record()
+            },
+            InvalidRecord::DeclarationDateYear,
+        ),
+        (
+            TaskDeclaration {
+                flight_date: Date::new(1992, 12, 31).ok(),
+                ..declaration_record()
+            },
+            InvalidRecord::FlightDateYear,
+        ),
+        (
+            TaskDeclaration {
+                time: Time::new(1, 41, 9).unwrap().with_nanosecond(1).unwrap(),
+                ..declaration_record()
+            },
+            InvalidRecord::FractionalSecond,
+        ),
+        (
+            TaskDeclaration {
+                task_number: 10_000,
+                ..declaration_record()
+            },
+            InvalidRecord::TaskNumber,
+        ),
+        (
+            TaskDeclaration {
+                turnpoints: 100,
+                ..declaration_record()
+            },
+            InvalidRecord::Turnpoints,
+        ),
+        (
+            TaskDeclaration {
+                turnpoints: -10,
+                ..declaration_record()
+            },
+            InvalidRecord::Turnpoints,
+        ),
+    ];
+    for (declaration, expected) in cases {
+        let record = Record::C(CRecord::Declaration(declaration));
+        assert_matches!(rejection(&record), WriteError::Invalid(error) if error == expected);
+    }
+    let point = |latitude, longitude| {
+        let name = Text::from_static("Start");
+        Record::C(CRecord::Point(TaskPoint {
+            latitude,
+            longitude,
+            name,
+        }))
+    };
+    let latitude = InvalidRecord::Latitude;
+    assert_matches!(rejection(&point(f64::NAN, 0.0)), WriteError::Invalid(error) if error == latitude);
+    let longitude = InvalidRecord::Longitude;
+    assert_matches!(rejection(&point(0.0, 180.1)), WriteError::Invalid(error) if error == longitude);
+}
+
+#[test]
+fn writes_d_records_with_crlf() {
+    let record = |differential, station_id| {
+        Record::D(DRecord {
+            differential,
+            station_id,
+        })
+    };
+    assert_eq!(write(&record(true, 331)), b"D20331\r\n");
+    assert_eq!(write(&record(false, 0)), b"D10000\r\n");
+    let station_id = InvalidRecord::StationId;
+    let rejected = rejection(&record(true, 10_000));
+    assert_matches!(rejected, WriteError::Invalid(error) if error == station_id);
+}
+
+#[test]
+fn writes_g_records_with_crlf() {
+    let record = |data| {
+        Record::G(GRecord {
+            data: Bytes::from_static(data),
+        })
+    };
+    assert_eq!(write(&record(b"REJNGJJJGJJ1J")), b"GREJNGJJJGJJ1J\r\n");
+    let control = InvalidRecord::ControlBytes;
+    let rejected = rejection(&record(b"REJ\r\nG"));
+    assert_matches!(rejected, WriteError::Invalid(error) if error == control);
+}
+
+#[test]
+fn writes_l_records_with_crlf() {
+    let source = Tlc::new_lenient(b"CU:").unwrap();
+    let text = Text::from_static(":HPPLTPILOT:Max");
+    let record = Record::L(LRecord { source, text });
+    assert_eq!(write(&record), b"LCU::HPPLTPILOT:Max\r\n");
+}
+
+#[test]
+fn writes_h_records_with_crlf() {
+    let recorder = HSource::FlightRecorder;
+    let pilot = HValue::Pilot(Text::from_static("John Doe"));
+    let record = h_record(recorder, Some("PILOTINCHARGE"), pilot.clone());
+    assert_eq!(write(&record), b"HFPLTPILOTINCHARGE:John Doe\r\n");
+    let record = h_record(HSource::Other, None, pilot);
+    assert_eq!(write(&record), b"HOPLTJohn Doe\r\n");
+
+    let code = Tlc::new(*b"SIT");
+    let text = Text::from_static("Lake Keepit");
+    let source = HSource::Nonstandard(b'P');
+    let record = h_record(source, Some("SITE"), HValue::other(code, text));
+    assert_eq!(write(&record), b"HPSITSITE:Lake Keepit\r\n");
+}
+
+#[test]
+fn rejects_friendly_names_with_a_colon() {
+    let pilot = HValue::Pilot(Text::from_static("Max"));
+    let record = h_record(HSource::FlightRecorder, Some("PILOT:"), pilot);
+    let colon = InvalidRecord::FriendlyNameWithColon;
+    assert_matches!(rejection(&record), WriteError::Invalid(error) if error == colon);
+}
+
+#[test]
+fn rejects_nonstandard_sources_that_read_back_differently() {
+    let pilot = HValue::Pilot(Text::from_static("Max"));
+    let record = |byte| h_record(HSource::Nonstandard(byte), None, pilot.clone());
+    let source = InvalidRecord::HRecordSource;
+    assert_matches!(rejection(&record(b'F')), WriteError::Invalid(error) if error == source);
+    assert_matches!(rejection(&record(b'O')), WriteError::Invalid(error) if error == source);
+    assert_matches!(rejection(&record(b'p')), WriteError::Invalid(error) if error == source);
+    assert_matches!(rejection(&record(b'1')), WriteError::Invalid(error) if error == source);
+}
+
+fn flight_date(year: u16, flight_number: Option<u8>) -> HValue {
+    let date = Date::new(year, 5, 1).unwrap();
+    HValue::FlightDate(FlightDate {
+        date,
+        flight_number,
+    })
+}
+
+fn write_value(value: HValue) -> Vec<u8> {
+    write(&h_record(HSource::FlightRecorder, None, value))
+}
+
+#[test]
+fn writes_typed_h_values_canonically() {
+    assert_eq!(write_value(flight_date(2024, None)), b"HFDTE010524\r\n");
+    assert_eq!(
+        write_value(flight_date(1999, Some(1))),
+        b"HFDTE010599,01\r\n"
+    );
+    assert_eq!(write_value(HValue::TimeZoneOffset(120)), b"HFTZN2\r\n");
+    assert_eq!(write_value(HValue::TimeZoneOffset(-330)), b"HFTZN-5.5\r\n");
+    assert_eq!(write_value(HValue::TimeZoneOffset(345)), b"HFTZN5.75\r\n");
+    assert_eq!(write_value(HValue::TimeZoneOffset(0)), b"HFTZN0\r\n");
+    assert_eq!(write_value(HValue::FixAccuracy(5)), b"HFFXA005\r\n");
+    let datum = HValue::AltitudeDatum;
+    assert_eq!(
+        write_value(datum(AltitudeDatum::Ellipsoid)),
+        b"HFALGELL\r\n"
+    );
+    assert_eq!(write_value(datum(AltitudeDatum::Geoid)), b"HFALGGEO\r\n");
+    let msl = AltitudeDatum::Other(Text::from_static("MSL"));
+    assert_eq!(write_value(datum(msl)), b"HFALGMSL\r\n");
+}
+
+#[test]
+fn keeps_the_friendly_name_of_typed_h_values() {
+    let record = h_record(
+        HSource::FlightRecorder,
+        Some("DATE"),
+        flight_date(2024, Some(2)),
+    );
+    assert_eq!(write(&record), b"HFDTEDATE:010524,02\r\n");
+}
+
+#[test]
+fn rejects_typed_h_values_that_the_reader_would_read_differently() {
+    let record = |value| h_record(HSource::FlightRecorder, None, value);
+    let year = InvalidRecord::FlightDateYear;
+    let rejected = rejection(&record(flight_date(1992, None)));
+    assert_matches!(rejected, WriteError::Invalid(error) if error == year);
+    let rejected = rejection(&record(flight_date(2093, None)));
+    assert_matches!(rejected, WriteError::Invalid(error) if error == year);
+    let number = InvalidRecord::FlightNumber;
+    let rejected = rejection(&record(flight_date(2024, Some(100))));
+    assert_matches!(rejected, WriteError::Invalid(error) if error == number);
+    let offset = InvalidRecord::TimeZoneOffset;
+    let rejected = rejection(&record(HValue::TimeZoneOffset(3)));
+    assert_matches!(rejected, WriteError::Invalid(error) if error == offset);
+}
+
+fn b_record(latitude: f64, longitude: f64) -> BRecord {
+    BRecord {
+        time: Time::new(11, 1, 35).unwrap(),
+        latitude,
+        longitude,
+        valid: true,
+        pressure_altitude: 587,
+        gnss_altitude: 558,
+        extensions: Extensions::default(),
+    }
+}
+
+#[test]
+fn writes_b_records() {
+    let record = b_record((52.0 * 60_000.0 + 6_343.0) / 60_000.0, -6_198.0 / 60_000.0);
+    let line = b"B1101355206343N00006198WA0058700558\r\n";
+    assert_eq!(write(&Record::B(record)), line);
+    let record = BRecord {
+        time: Time::new(23, 59, 59).unwrap(),
+        valid: false,
+        pressure_altitude: -12,
+        gnss_altitude: -9999,
+        ..b_record(-33.5, 180.0)
+    };
+    let line = b"B2359593330000S18000000EV-0012-9999\r\n";
+    assert_eq!(write(&Record::B(record)), line);
+}
+
+#[test]
+fn rounds_coordinates_once_to_thousandths_of_a_minute() {
+    let record = b_record(0.999_999_999, -179.999_999_9);
+    let line = b"B1101350100000N18000000WA0058700558\r\n";
+    assert_eq!(write(&Record::B(record)), line);
+    let record = b_record(-0.000_000_1, 0.000_008_4);
+    let line = b"B1101350000000S00000001EA0058700558\r\n";
+    assert_eq!(write(&Record::B(record)), line);
+}
+
+#[test]
+fn rejects_b_records_that_the_line_cant_hold() {
+    let latitude = InvalidRecord::Latitude;
+    for value in [f64::NAN, f64::INFINITY, 90.000_01, -90.000_01] {
+        let rejected = rejection(&Record::B(b_record(value, 0.0)));
+        assert_matches!(rejected, WriteError::Invalid(error) if error == latitude, "{value}");
+    }
+    let longitude = InvalidRecord::Longitude;
+    for value in [f64::NAN, f64::NEG_INFINITY, 180.000_01, -180.000_01] {
+        let rejected = rejection(&Record::B(b_record(0.0, value)));
+        assert_matches!(rejected, WriteError::Invalid(error) if error == longitude, "{value}");
+    }
+    let altitude = InvalidRecord::Altitude;
+    let record = BRecord {
+        pressure_altitude: -10_000,
+        ..b_record(0.0, 0.0)
+    };
+    assert_matches!(rejection(&Record::B(record)), WriteError::Invalid(error) if error == altitude);
+    let record = BRecord {
+        gnss_altitude: -10_000,
+        ..b_record(0.0, 0.0)
+    };
+    assert_matches!(rejection(&Record::B(record)), WriteError::Invalid(error) if error == altitude);
+    let fraction = InvalidRecord::FractionalSecond;
+    let time = Time::new(11, 1, 35).unwrap().with_nanosecond(1).unwrap();
+    let record = BRecord {
+        time,
+        ..b_record(0.0, 0.0)
+    };
+    assert_matches!(rejection(&Record::B(record)), WriteError::Invalid(error) if error == fraction);
+}
+
+fn i_record(entries: &[(&[u8; 3], u8, u8)]) -> Record {
+    let entries = entries.iter().map(|&(code, offset, width)| ExtensionEntry {
+        code: Tlc::new(*code),
+        offset,
+        width,
+    });
+    Record::I(Arc::new(ExtensionRecord::new_lenient(entries).unwrap()))
+}
+
+fn j_record(entries: &[(&[u8; 3], u8, u8)]) -> Record {
+    let Record::I(declaration) = i_record(entries) else {
+        unreachable!()
+    };
+    Record::J(declaration)
+}
+
+#[test]
+fn writes_m_records_with_byte_positions_from_byte_8() {
+    let Record::I(declaration) = i_record(&[(b"ABC", 0, 3), (b"DEF", 3, 95)]) else {
+        unreachable!()
+    };
+    assert_eq!(write(&Record::M(declaration)), b"M020810ABC11105DEF\r\n");
+}
+
+#[test]
+fn writes_j_records_with_byte_positions_from_byte_8() {
+    let record = j_record(&[(b"WDI", 0, 3), (b"WVE", 3, 5)]);
+    assert_eq!(write(&record), b"J020810WDI1115WVE\r\n");
+    let record = j_record(&[(b"ABC", 0, 50), (b"DEF", 50, 60)]);
+    assert_eq!(write(&record), b"J020857ABC58117DEF\r\n");
+    let record = j_record(&[(b"ABC", 92, 1)]);
+    assert_eq!(write(&record), b"J01100100ABC\r\n");
+}
+
+#[test]
+fn writes_j_records_with_wide_ranges_from_byte_8() {
+    let record = j_record(&[(b"ABC", 0, 93)]);
+    assert_eq!(write(&record), b"J0108100ABC\r\n");
+    let record = j_record(&[(b"ABC", 93, 1)]);
+    assert_eq!(write(&record), b"J01101101ABC\r\n");
+}
+
+#[test]
+fn writes_i_records_with_one_based_byte_positions() {
+    let record = i_record(&[(b"FXA", 0, 3), (b"ENL", 3, 3)]);
+    assert_eq!(write(&record), b"I023638FXA3941ENL\r\n");
+    assert_eq!(write(&i_record(&[])), b"I00\r\n");
+    let record = i_record(&[(b"FXA", 1, 3), (b"FXA", 5, 3)]);
+    assert_eq!(write(&record), b"I023739FXA4143FXA\r\n");
+}
+
+#[test]
+fn writes_byte_positions_above_99_with_three_digits() {
+    let record = i_record(&[(b"ABC", 0, 62), (b"DEF", 62, 3), (b"GHI", 65, 3)]);
+    assert_eq!(write(&record), b"I033697ABC98100DEF101103GHI\r\n");
+}
+
+fn extended_b_record(extensions: Extensions) -> Record {
+    Record::B(BRecord {
+        extensions,
+        ..b_record(0.0, 0.0)
+    })
+}
+
+#[test]
+fn writes_b_record_extensions_as_they_are() {
+    let declaration = Arc::new(ExtensionRecord::contiguous([(Tlc::FXA, 3)]).unwrap());
+    let mut writer = Writer::new(Vec::new());
+    writer.write(&Record::I(declaration.clone())).unwrap();
+    let extensions = Extensions::new(declaration, &b"012"[..]).unwrap();
+    writer.write(&extended_b_record(extensions)).unwrap();
+    let equal = Arc::new(ExtensionRecord::contiguous([(Tlc::FXA, 3)]).unwrap());
+    let mismatch = Extensions::new_lenient(equal, &b"0?"[..]).unwrap();
+    writer.write(&extended_b_record(mismatch)).unwrap();
+    let lines = b"I013638FXA\r\nB1101350000000N00000000EA0058700558012\r\nB1101350000000N00000000EA00587005580?\r\n";
+    assert_eq!(writer.into_inner(), lines);
+}
+
+#[test]
+fn rejects_b_record_extensions_that_the_last_i_record_doesnt_declare() {
+    let declaration = Arc::new(ExtensionRecord::contiguous([(Tlc::FXA, 3)]).unwrap());
+    let extensions = Extensions::new(declaration.clone(), &b"012"[..]).unwrap();
+    let undeclared = InvalidRecord::UndeclaredExtensions;
+    let rejected = rejection(&extended_b_record(extensions));
+    assert_matches!(rejected, WriteError::Invalid(error) if error == undeclared);
+
+    let mut writer = Writer::new(Vec::new());
+    writer.write(&Record::I(declaration)).unwrap();
+    let error = writer.write(&extended_b_record(Extensions::default()));
+    assert_matches!(error, Err(WriteError::Invalid(error)) if error == undeclared);
+    assert_eq!(writer.into_inner(), b"I013638FXA\r\n");
+}
+
+fn k_record(time: Time, extensions: Extensions) -> Record {
+    Record::K(KRecord { time, extensions })
+}
+
+#[test]
+fn writes_k_record_extensions_after_the_time() {
+    let declaration = Arc::new(ExtensionRecord::contiguous([(Tlc::WDI, 3)]).unwrap());
+    let mut writer = Writer::new(Vec::new());
+    writer.write(&Record::J(declaration.clone())).unwrap();
+    let extensions = Extensions::new(declaration, &b"270"[..]).unwrap();
+    let time = Time::new(11, 1, 35).unwrap();
+    writer.write(&k_record(time, extensions)).unwrap();
+    assert_eq!(writer.into_inner(), b"J010810WDI\r\nK110135270\r\n");
+    assert_eq!(
+        write(&k_record(time, Extensions::default())),
+        b"K110135\r\n"
+    );
+}
+
+#[test]
+fn rejects_k_record_extensions_that_the_last_j_record_doesnt_declare() {
+    let declaration = Arc::new(ExtensionRecord::contiguous([(Tlc::WDI, 3)]).unwrap());
+    let extensions = Extensions::new(declaration.clone(), &b"270"[..]).unwrap();
+    let record = k_record(Time::new(11, 1, 35).unwrap(), extensions);
+    let undeclared = InvalidRecord::UndeclaredExtensions;
+    let mut writer = Writer::new(Vec::new());
+    writer.write(&Record::I(declaration)).unwrap();
+    let error = writer.write(&record);
+    assert_matches!(error, Err(WriteError::Invalid(error)) if error == undeclared);
+    assert_eq!(writer.into_inner(), b"I013638WDI\r\n");
+}
+
+fn n_record(time: Time, extensions: Extensions) -> Record {
+    Record::N(NRecord { time, extensions })
+}
+
+#[test]
+fn writes_n_record_extensions_after_the_time() {
+    let declaration = Arc::new(ExtensionRecord::contiguous([(Tlc::new(*b"RPM"), 3)]).unwrap());
+    let mut writer = Writer::new(Vec::new());
+    writer.write(&Record::M(declaration.clone())).unwrap();
+    let extensions = Extensions::new(declaration, &b"270"[..]).unwrap();
+    let time = Time::new(11, 1, 35).unwrap();
+    writer.write(&n_record(time, extensions)).unwrap();
+    assert_eq!(writer.into_inner(), b"M010810RPM\r\nN110135270\r\n");
+}
+
+#[test]
+fn rejects_n_record_extensions_that_the_last_m_record_doesnt_declare() {
+    let declaration = Arc::new(ExtensionRecord::contiguous([(Tlc::new(*b"RPM"), 3)]).unwrap());
+    let extensions = Extensions::new(declaration.clone(), &b"270"[..]).unwrap();
+    let record = n_record(Time::new(11, 1, 35).unwrap(), extensions);
+    let undeclared = InvalidRecord::UndeclaredExtensions;
+    let mut writer = Writer::new(Vec::new());
+    writer.write(&Record::J(declaration)).unwrap();
+    let error = writer.write(&record);
+    assert_matches!(error, Err(WriteError::Invalid(error)) if error == undeclared);
+    assert_eq!(writer.into_inner(), b"J010810RPM\r\n");
+    let time = Time::new(11, 1, 35).unwrap().with_nanosecond(1).unwrap();
+    let fraction = InvalidRecord::FractionalSecond;
+    let rejected = rejection(&n_record(time, Extensions::default()));
+    assert_matches!(rejected, WriteError::Invalid(error) if error == fraction);
+}
+
+#[test]
+fn rejects_k_records_with_a_fraction_of_a_second() {
+    let time = Time::new(11, 1, 35).unwrap().with_nanosecond(1).unwrap();
+    let fraction = InvalidRecord::FractionalSecond;
+    let rejected = rejection(&k_record(time, Extensions::default()));
+    assert_matches!(rejected, WriteError::Invalid(error) if error == fraction);
+}
+
+#[test]
+fn writes_lad_and_lod_digits_from_the_extensions() {
+    let entries = [(Tlc::LAD, 2), (Tlc::LOD, 3)];
+    let declaration = Arc::new(ExtensionRecord::contiguous(entries).unwrap());
+    let (latitude, lad) = split_latitude::<2>(52.105_724_166_666_67);
+    let (longitude, lod) = split_longitude::<3>(-0.103_311_666_666_666_67);
+    let extensions = Extensions::new(declaration.clone(), [&lad[..], &lod].concat()).unwrap();
+    let mut writer = Writer::new(Vec::new());
+    writer.write(&Record::I(declaration)).unwrap();
+    let record = BRecord {
+        extensions,
+        ..b_record(latitude, longitude)
+    };
+    writer.write(&Record::B(record)).unwrap();
+    let lines = b"I023637LAD3840LOD\r\nB1101355206343N00006198WA005870055845700\r\n";
+    assert_eq!(writer.into_inner(), lines);
+}
