@@ -81,14 +81,14 @@ impl BRecord {
     ) -> Result<Self, LineErrorKind> {
         let fields = bytes.get(..FIXED_FIELDS_LENGTH);
         let record = fields.and_then(parse_fields);
-        let mut record = record.ok_or(LineErrorKind::Malformed)?;
+        let record = record.ok_or(LineErrorKind::Malformed)?;
         if has_uncarried_minutes(&bytes[6..23]) && !policy.allow_uncarried_minutes {
             return Err(LineErrorKind::Policy(Violation::UncarriedMinutes));
         }
         let extensions = bytes.slice(FIXED_FIELDS_LENGTH..);
         let allow_mismatch = policy.allow_extension_length_mismatch;
-        record.extensions = Extensions::parse(extensions, declaration, allow_mismatch)?;
-        Ok(record)
+        let extensions = Extensions::parse(extensions, declaration, allow_mismatch)?;
+        Ok(record(extensions))
     }
 
     pub(crate) fn write(&self, out: &mut impl io::Write) -> Result<(), WriteError> {
@@ -168,7 +168,8 @@ fn with_digits(degrees: f64, digits: Option<&[u8]>) -> f64 {
     (degrees.abs() + offset).copysign(degrees)
 }
 
-fn parse_fields(bytes: &[u8]) -> Option<BRecord> {
+/// The B record of the fixed fields once it gets its extensions.
+fn parse_fields(bytes: &[u8]) -> Option<impl FnOnce(Extensions) -> BRecord> {
     let fields: &[u8; FIXED_FIELDS_LENGTH] = bytes.try_into().ok()?;
     let time = parse_time(fields.first_chunk()?)?;
     let (latitude, longitude) = parse_position(fields[6..23].try_into().ok()?)?;
@@ -177,14 +178,16 @@ fn parse_fields(bytes: &[u8]) -> Option<BRecord> {
         b'V' => false,
         _ => return None,
     };
-    Some(BRecord {
+    let pressure_altitude = altitude(&fields[24..29])?;
+    let gnss_altitude = altitude(&fields[29..])?;
+    Some(move |extensions| BRecord {
         time,
         latitude,
         longitude,
         valid,
-        pressure_altitude: altitude(&fields[24..29])?,
-        gnss_altitude: altitude(&fields[29..])?,
-        extensions: Extensions::default(),
+        pressure_altitude,
+        gnss_altitude,
+        extensions,
     })
 }
 
