@@ -132,7 +132,7 @@ impl Reader {
         if rest.is_empty() {
             return None;
         }
-        let end = rest.iter().position(|&byte| byte == b'\r' || byte == b'\n');
+        let end = memchr::memchr2(b'\r', b'\n', rest);
         let end = end.unwrap_or(rest.len());
         let ending = &rest[end..];
         let crs = ending.iter().take_while(|&&byte| byte == b'\r').count();

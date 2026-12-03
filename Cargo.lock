@@ -460,6 +460,7 @@ dependencies = [
  "igc",
  "insta",
  "jiff",
+ "memchr",
  "proptest",
  "thiserror",
  "time",
