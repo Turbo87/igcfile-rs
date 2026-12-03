@@ -16,7 +16,7 @@ const NANOSECOND_DIGITS: usize = 9;
 
 /// The length in bytes of the basic data of a `B` record, after the record
 /// letter.
-const FIXED_FIELDS_LENGTH: usize = 34;
+const BASIC_DATA_LENGTH: usize = 34;
 
 /// The byte of a `B` record line where the extensions start, counted from 1 at
 /// the record letter.
@@ -201,14 +201,14 @@ impl BRecord {
         layout: &Arc<ExtensionRecord>,
         policy: BRecordParsePolicy,
     ) -> Result<Self, LineErrorKind> {
-        let fields = bytes.get(..FIXED_FIELDS_LENGTH);
+        let fields = bytes.get(..BASIC_DATA_LENGTH);
         let record = fields.and_then(parse_fields);
         let record = record.ok_or(LineErrorKind::Malformed)?;
         // The basic data parsed, so `bytes` holds the whole position field.
         if has_uncarried_minutes(&bytes[6..23]) && !policy.allow_uncarried_minutes {
             return Err(LineErrorKind::Policy(Violation::UncarriedMinutes));
         }
-        let extensions = bytes.slice(FIXED_FIELDS_LENGTH..);
+        let extensions = bytes.slice(BASIC_DATA_LENGTH..);
         let allow_mismatch = policy.allow_extension_length_mismatch;
         let extensions = Extensions::parse(extensions, layout, allow_mismatch)?;
         Ok(record(extensions))
@@ -362,8 +362,8 @@ fn with_digits(degrees: f64, digits: Option<&[u8]>) -> f64 {
 ///
 /// The hemisphere letters and the fix validity aren't digits. An altitude can
 /// start with `-`, which [`parse_fields()`] replaces with `0` before the check.
-const FIXED_FIELD_DIGITS: [bool; FIXED_FIELDS_LENGTH] = {
-    let mut digits = [true; FIXED_FIELDS_LENGTH];
+const BASIC_DATA_DIGITS: [bool; BASIC_DATA_LENGTH] = {
+    let mut digits = [true; BASIC_DATA_LENGTH];
     let mut index = 0;
     while index < POSITION_LENGTH {
         digits[6 + index] = POSITION_DIGITS[index];
@@ -378,10 +378,10 @@ const FIXED_FIELD_DIGITS: [bool; FIXED_FIELDS_LENGTH] = {
 /// It returns a function that builds the `B` record from its extensions, or
 /// `None` when the basic data doesn't parse.
 fn parse_fields(bytes: &[u8]) -> Option<impl FnOnce(Extensions) -> BRecord> {
-    let mut fields: [u8; FIXED_FIELDS_LENGTH] = bytes.try_into().ok()?;
+    let mut fields: [u8; BASIC_DATA_LENGTH] = bytes.try_into().ok()?;
     let negative_pressure = replace_minus(&mut fields[24]);
     let negative_gnss = replace_minus(&mut fields[29]);
-    let digits = digits(&fields, &FIXED_FIELD_DIGITS)?;
+    let digits = digits(&fields, &BASIC_DATA_DIGITS)?;
     let time = time_of_digits(digits.first_chunk()?)?;
     let (latitude, longitude) = position_of_digits(
         fields[6..23].try_into().ok()?,
