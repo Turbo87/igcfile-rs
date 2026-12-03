@@ -1,3 +1,120 @@
 # igcfile
 
-A Rust crate for reading and writing IGC flight recorder files.
+A Rust crate for reading and writing [IGC](https://www.fai.org/sport/gliding)
+flight recorder files.
+
+The file format is defined in the
+[IGC Specification](https://www.fai.org/sites/default/files/2026-12/IGC%20Specification%20V3.0%20-%202026-12-01.pdf)
+for IGC-approved flight recorders.
+
+## Features
+
+- **Configurable strictness:** `Policy::strict()`, `Policy::lenient()` or any
+  mix of their settings. The reader reports each error and continues.
+- **Dating:** timestamps for every timed record, with configurable midnight
+  crossing detection and optional `jiff` and `time` support.
+- **Extensions:** typed values for the extensions of B, K and N records,
+  including LAD, LOD and TDS precision.
+
+The reader is tested against the test files of
+[go-igc](https://github.com/twpayne/go-igc) and was validated against tens of
+thousands of real-world files during development.
+
+## Usage
+
+Reading a file:
+
+```rust
+use igcfile::{FixAccuracy, Policy, Reader, Record};
+
+let input = b"AXXXABC\r\n\
+    HFDTEDATE:240624,01\r\n\
+    I013638FXA\r\n\
+    B2359594749000N01318000EA0050000600025\r\n\
+    B0000044749010N01318010EA0050100601023\r\n";
+
+let mut fixes = Vec::new();
+for line in Reader::new(input.to_vec(), Policy::strict()) {
+    let line = line?;
+    if let Record::B(fix) = &line.record {
+        let accuracy = fix.extensions.get::<FixAccuracy>();
+        fixes.push((line.timestamp.unwrap(), fix.lat(), fix.lon(), accuracy));
+    }
+}
+
+assert_eq!(format!("{:?}", fixes[1].0), "2024-06-24 (+1) 00:00:04");
+assert_eq!(fixes[1].3, Some(23));
+# Ok::<(), igcfile::LineError>(())
+```
+
+Writing a file:
+
+```rust
+use igcfile::{
+    ARecord, Date, FlightDate, HRecord, HSource, HValue, Record, Text, Tlc, Writer,
+};
+
+let mut writer = Writer::new(Vec::new());
+writer.write(&Record::A(ARecord {
+    manufacturer: Tlc::new(*b"XXX"),
+    serial: Text::from_static("ABC"),
+    flight_number: None,
+    extra_data: None,
+}))?;
+writer.write(&Record::H(HRecord::new(
+    HSource::FlightRecorder,
+    Some(Text::from_static("DATE")),
+    HValue::FlightDate(FlightDate {
+        date: Date::new(2024, 6, 24).unwrap(),
+        flight_number: Some(1),
+    }),
+)))?;
+
+assert_eq!(writer.into_inner(), b"AXXXABC\r\nHFDTEDATE:240624,01\r\n");
+# Ok::<(), igcfile::WriteError>(())
+```
+
+## Cargo features
+
+- `jiff`: conversions between `Date`, `Time` and `Timestamp` and the types of
+  [`jiff`](https://crates.io/crates/jiff).
+- `time`: conversions between `Date`, `Time` and `Timestamp` and the types of
+  [`time`](https://crates.io/crates/time).
+
+## Related projects
+
+- [`igc`](https://crates.io/crates/igc) (Rust): a fast, minimal parser whose
+  records borrow from the input line. It mirrors the raw record structure and
+  is meant as a base for higher level representations.
+- [`igc_parser`](https://crates.io/crates/igc_parser) (Rust): a high-level
+  parser with owned records and a builder that parses only the record types
+  the caller asks for.
+- [rustigc](https://github.com/jbrun3t/rustigc) (Rust): an IGC toolbox with
+  flight scoring, takeoff and landing detection, GeoJSON export, CLI tools and
+  bindings for Python and WebAssembly.
+- [go-igc](https://github.com/twpayne/go-igc) (Go): a parser for real IGC
+  files, including common deviations from the specification, with a client
+  for the CIVL Open Validation Server.
+- [aerofiles](https://github.com/Turbo87/aerofiles) (Python): readers and
+  writers for IGC files and other aviation formats such as OpenAir, SeeYou CUP
+  and AIXM.
+- [igc-parser](https://github.com/Turbo87/igc-parser) (JavaScript): a parser
+  that turns an IGC file into one object with the flight metadata, task and
+  fixes.
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or
+  <https://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or
+  <https://opensource.org/licenses/MIT>)
+
+at your option.
+
+### Contribution
+
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in the work by you, as defined in the Apache-2.0 license, shall be
+dual licensed as above, without any additional terms or conditions.
