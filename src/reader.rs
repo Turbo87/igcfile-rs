@@ -144,13 +144,18 @@ impl Reader {
 
     fn read_record(&self, content: &Bytes, crlf: bool) -> Result<Record, LineErrorKind> {
         let policy = &self.policy;
-        if content.iter().any(|&byte| byte < 0x20) {
+        let (min, max) = content
+            .iter()
+            .fold((u8::MAX, u8::MIN), |(min, max), &byte| {
+                (min.min(byte), max.max(byte))
+            });
+        if min < 0x20 {
             return Err(LineErrorKind::Malformed);
         }
         if !crlf && !policy.allow_non_crlf_line_endings {
             return Err(LineErrorKind::Policy(Violation::NonCrlfLineEnding));
         }
-        if !policy.allow_bytes_outside_charset && content.iter().any(|&byte| byte > 0x7d) {
+        if max > 0x7d && !policy.allow_bytes_outside_charset {
             return Err(LineErrorKind::Policy(Violation::BytesOutsideCharset));
         }
         let rest = content.slice(1..);
