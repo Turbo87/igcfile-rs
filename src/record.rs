@@ -1,5 +1,4 @@
 use std::io;
-use std::str::FromStr;
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -60,11 +59,19 @@ pub enum Record {
 }
 
 /// The number that `digits` spell, or `None` unless they are all ASCII digits.
-pub fn number<T: FromStr>(digits: &[u8]) -> Option<T> {
-    if !digits.iter().all(u8::is_ascii_digit) {
+pub fn number<T: TryFrom<u64>>(digits: &[u8]) -> Option<T> {
+    if digits.is_empty() {
         return None;
     }
-    str::from_utf8(digits).ok()?.parse().ok()
+    let mut value = 0u64;
+    for &byte in digits {
+        let digit = byte.wrapping_sub(b'0');
+        if digit > 9 {
+            return None;
+        }
+        value = value.checked_mul(10)?.checked_add(u64::from(digit))?;
+    }
+    T::try_from(value).ok()
 }
 
 /// The first year that a two-digit year stands for, which reads `93` as 1993
