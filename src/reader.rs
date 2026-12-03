@@ -125,41 +125,48 @@ impl Reader {
         }
     }
 
-    /// The range of the content of the next line in the input and whether it
-    /// ends with CRLF.
+    /// The range of the content of the next line in the input, whether it
+    /// ends with CRLF, and the bytes outside 0x20 to 0x7D that it holds.
     ///
     /// Any run of CRs, optionally followed by one LF, ends a line.
-    fn next_line(&mut self) -> Option<(Range<usize>, bool)> {
+    fn next_line(&mut self) -> Option<(Range<usize>, bool, OutsideCharset)> {
         let rest = &self.input[self.position..];
         if rest.is_empty() {
             return None;
         }
-        let end = memchr::memchr2(b'\r', b'\n', rest);
-        let end = end.unwrap_or(rest.len());
+        let first_outside = find_outside_charset(rest).unwrap_or(rest.len());
+        let (end, outside) = match rest.get(first_outside) {
+            None | Some(b'\r' | b'\n') => (first_outside, OutsideCharset::default()),
+            Some(_) => {
+                let end = memchr::memchr2(b'\r', b'\n', &rest[first_outside..]);
+                let end = end.map_or(rest.len(), |end| first_outside + end);
+                (end, OutsideCharset::of(&rest[first_outside..end]))
+            }
+        };
         let ending = &rest[end..];
         let crs = ending.iter().take_while(|&&byte| byte == b'\r').count();
         let lf = usize::from(ending.get(crs) == Some(&b'\n'));
         let content = self.position..self.position + end;
         self.position += end + crs + lf;
-        Some((content, crs == 1 && lf == 1))
+        Some((content, crs == 1 && lf == 1, outside))
     }
 
     /// The record of the line at `range` in the input, which isn't blank.
-    fn read_record(&self, range: Range<usize>, crlf: bool) -> Result<Record, LineErrorKind> {
+    fn read_record(
+        &self,
+        range: Range<usize>,
+        crlf: bool,
+        outside: OutsideCharset,
+    ) -> Result<Record, LineErrorKind> {
         let policy = &self.policy;
         let content = &self.input[range.clone()];
-        let (min, max) = content
-            .iter()
-            .fold((u8::MAX, u8::MIN), |(min, max), &byte| {
-                (min.min(byte), max.max(byte))
-            });
-        if min < 0x20 {
+        if outside.control_bytes {
             return Err(LineErrorKind::Malformed);
         }
         if !crlf && !policy.allow_non_crlf_line_endings {
             return Err(LineErrorKind::Policy(Violation::NonCrlfLineEnding));
         }
-        if max > 0x7d && !policy.allow_bytes_outside_charset {
+        if outside.high_bytes && !policy.allow_bytes_outside_charset {
             return Err(LineErrorKind::Policy(Violation::BytesOutsideCharset));
         }
         let rest = self.input.slice(range.start + 1..range.end);
@@ -263,7 +270,7 @@ impl Iterator for Reader {
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
-            let (content, crlf) = self.next_line()?;
+            let (content, crlf, outside) = self.next_line()?;
             self.line_number += 1;
             let number = self.line_number;
             let error = |record_type, kind| LineError {
@@ -278,7 +285,7 @@ impl Iterator for Reader {
                 let blank = LineErrorKind::Policy(Violation::BlankLine);
                 return Some(Err(error(None, blank)));
             };
-            let line = self.read_record(content, crlf).and_then(|record| {
+            let line = self.read_record(content, crlf, outside).and_then(|record| {
                 let timestamp = self.track_record(&record)?;
                 Ok(Line {
                     number,
@@ -287,6 +294,78 @@ impl Iterator for Reader {
                 })
             });
             return Some(line.map_err(|kind| error(Some(record_type), kind)));
+        }
+    }
+}
+
+/// The bytes outside 0x20 to 0x7D that a line holds.
+#[derive(Debug, Clone, Copy, Default)]
+struct OutsideCharset {
+    /// Whether it holds a byte below 0x20.
+    control_bytes: bool,
+    /// Whether it holds a byte above 0x7D.
+    high_bytes: bool,
+}
+
+impl OutsideCharset {
+    fn of(bytes: &[u8]) -> OutsideCharset {
+        OutsideCharset {
+            control_bytes: bytes.iter().any(|&byte| byte < 0x20),
+            high_bytes: bytes.iter().any(|&byte| byte > 0x7d),
+        }
+    }
+}
+
+/// The index of the first byte outside 0x20 to 0x7D, which includes the CR
+/// and LF that end a line.
+fn find_outside_charset(bytes: &[u8]) -> Option<usize> {
+    const LANES: usize = 8;
+    const ONES: u64 = u64::from_ne_bytes([0x01; LANES]);
+    const HIGH_BITS: u64 = ONES * 0x80;
+    let (chunks, remainder) = bytes.as_chunks::<LANES>();
+    for (index, &chunk) in chunks.iter().enumerate() {
+        let word = u64::from_le_bytes(chunk);
+        // The lowest flagged byte is the first byte below 0x20 or above 0x7D.
+        // Borrows and carries only flag bytes above it.
+        let below = word.wrapping_sub(ONES * 0x20) & !word;
+        let above = word.wrapping_add(ONES * (0x80 - 0x7e)) | word;
+        let flags = (below | above) & HIGH_BITS;
+        if flags != 0 {
+            return Some(index * LANES + flags.trailing_zeros() as usize / 8);
+        }
+    }
+    let is_outside = |byte: &u8| byte.wrapping_sub(0x20) > 0x7d - 0x20;
+    let position = remainder.iter().position(is_outside);
+    position.map(|position| bytes.len() - remainder.len() + position)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find_outside_charset;
+
+    #[test]
+    fn find_outside_charset_finds_the_first_byte_outside_0x20_to_0x7d() {
+        let inside = b'A';
+        for byte in u8::MIN..=u8::MAX {
+            let outside = !(0x20..=0x7d).contains(&byte);
+            for position in 0..20 {
+                // Bytes after the first one outside the charset borrow and carry
+                // into each other.
+                for after in [0x00, 0x1f, 0x7e, 0xff, inside] {
+                    let mut bytes = vec![inside; position];
+                    bytes.push(byte);
+                    bytes.extend([after; 20]);
+                    let expected = if outside {
+                        Some(position)
+                    } else if after == inside {
+                        None
+                    } else {
+                        Some(position + 1)
+                    };
+                    let found = find_outside_charset(&bytes);
+                    assert_eq!(found, expected, "{byte:#x} at {position}, then {after:#x}");
+                }
+            }
         }
     }
 }
