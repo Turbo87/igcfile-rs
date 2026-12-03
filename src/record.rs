@@ -74,6 +74,34 @@ pub fn number<T: TryFrom<u64>>(digits: &[u8]) -> Option<T> {
     T::try_from(value).ok()
 }
 
+/// The values of the bytes of a fixed-width field, unless a byte that
+/// `is_digit` marks isn't an ASCII digit. The values of unmarked bytes are
+/// meaningless.
+#[inline(always)]
+fn digits<const N: usize>(field: &[u8; N], is_digit: &[bool; N]) -> Option<[u8; N]> {
+    // Without short-circuiting, and inlined into the caller, the check of a
+    // whole field compiles to vector instructions, which is faster than
+    // checking each number on its own. `<[u8; N]>::map()` prevents that.
+    let mut values = [0; N];
+    for (value, byte) in values.iter_mut().zip(field) {
+        *value = byte.wrapping_sub(b'0');
+    }
+    let non_digits = values
+        .iter()
+        .zip(is_digit)
+        .fold(false, |any, (&value, &is_digit)| {
+            any | (is_digit & (value > 9))
+        });
+    (!non_digits).then_some(values)
+}
+
+/// The number of the digit values that [`digits()`] returns, which are too
+/// few to overflow.
+fn value(digits: &[u8]) -> u32 {
+    let value = |value, &digit| value * 10 + u32::from(digit);
+    digits.iter().fold(0, value)
+}
+
 /// The first year that a two-digit year stands for, which reads `93` as 1993
 /// and `92` as 2092. The first IGC specification dates from 1993.
 const FIRST_YEAR: u16 = 1993;
@@ -100,8 +128,14 @@ fn write_date(out: &mut impl io::Write, date: Date) -> io::Result<()> {
 
 /// The time of an `HHMMSS` field.
 fn parse_time(field: &[u8; 6]) -> Option<Time> {
-    let [hour, minute, second] = [&field[..2], &field[2..4], &field[4..6]].map(number);
-    Time::new(hour?, minute?, second?).ok()
+    time_of_digits(&digits(field, &[true; 6])?)
+}
+
+/// The time of the digit values of an `HHMMSS` field.
+fn time_of_digits(digits: &[u8; 6]) -> Option<Time> {
+    let [hour_tens, hour, minute_tens, minute, second_tens, second] = *digits;
+    let (hour, minute) = (hour_tens * 10 + hour, minute_tens * 10 + minute);
+    Time::new(hour, minute, second_tens * 10 + second).ok()
 }
 
 /// Fails for a time with a fraction of a second, which an `HHMMSS` field can't
