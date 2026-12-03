@@ -19,7 +19,7 @@ fn read(c: &mut Criterion) {
         let mut group = c.benchmark_group(format!("read/{name}"));
         group.throughput(Throughput::Bytes(content.len() as u64));
 
-        let bytes = Bytes::from_static(content.as_bytes());
+        let bytes = Bytes::from(content.as_bytes().to_vec());
         let policies = [("lenient", Policy::lenient()), ("strict", Policy::strict())];
         for (policy_name, policy) in policies {
             group.bench_function(format!("igcfile {policy_name}"), |b| {
