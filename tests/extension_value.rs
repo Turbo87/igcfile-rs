@@ -3,7 +3,7 @@ use std::sync::Arc;
 use igcfile::{
     EngineNoiseLevel, ExtensionRecord, ExtensionValue, Extensions, FixAccuracy, GroundSpeed,
     InvalidExtensionValue, OutsideAirTemperature, SatellitesInUse, Tlc, TotalEnergyVario,
-    TrueAirspeed, TrueTrack, VerticalAcceleration, WindDirection, WindVelocity,
+    TrueAirspeed, TrueTrack, VerticalAcceleration, WindDirection, WindSpeed, WindVelocity,
 };
 
 /// Extensions in a back-to-back layout of `entries`.
@@ -40,6 +40,7 @@ fn scales_depend_on_the_width() {
     assert_eq!(VerticalAcceleration::decode(b"011"), Some(1.1));
     assert_eq!(OutsideAirTemperature::decode(b"0215"), Some(21.5));
     assert_eq!(WindVelocity::decode(b"01250"), Some(12.5));
+    assert_eq!(WindSpeed::decode(b"08193"), Some(81.93));
 }
 
 #[test]
@@ -76,6 +77,8 @@ fn unlisted_widths_decode_to_none() {
     assert_eq!(GroundSpeed::decode(b"1234"), None);
     assert_eq!(OutsideAirTemperature::decode(b"021"), None);
     assert_eq!(WindVelocity::decode(b"012"), None);
+    // Naviter flight recorders write `WSP` with 3 digits in an unknown unit.
+    assert_eq!(WindSpeed::decode(b"683"), None);
     assert_eq!(EngineNoiseLevel::decode(b""), None);
 }
 
@@ -153,6 +156,7 @@ fn decoded_values_encode_back_to_the_same_bytes() {
     assert_decoded_values_encode_back::<OutsideAirTemperature>(4);
     assert_decoded_values_encode_back::<WindDirection>(3);
     assert_decoded_values_encode_back::<WindVelocity>(5);
+    assert_decoded_values_encode_back::<WindSpeed>(5);
 }
 
 #[test]

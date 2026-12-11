@@ -337,3 +337,17 @@ decimal_marker! {
     WindVelocity: WVE as f64,
     5 => Format::unsigned(100),
 }
+
+decimal_marker! {
+    /// The wind speed ([TLC](crate::Tlc) `WSP`), in km/h.
+    ///
+    /// `WSP` is not in the specification. Some LXNAV and Naviter flight
+    /// recorders write it in `K` records instead of `WVE`, which
+    /// [`WindVelocity`] reads. [`WindDirection`] holds the direction.
+    ///
+    /// The extension has 5 digits in hundredths of a km/h, as LXNAV flight
+    /// recorders write it. Naviter flight recorders write 3 digits in a unit
+    /// that is not documented, so 3 digits decode to `None`.
+    WindSpeed: WSP as f64,
+    5 => Format::unsigned(100),
+}

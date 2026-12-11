@@ -28,7 +28,7 @@ pub use extension::{
     ExtensionsBuilder, FixAccuracy, GroundSpeed, InvalidExtensionField, InvalidExtensionRecord,
     InvalidExtensionValue, InvalidExtensions, MissingExtensionValue, OutsideAirTemperature,
     SatellitesInUse, TotalEnergyVario, TrueAirspeed, TrueTrack, VerticalAcceleration,
-    WindDirection, WindVelocity,
+    WindDirection, WindSpeed, WindVelocity,
 };
 pub use f::FRecord;
 pub use g::GRecord;

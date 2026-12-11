@@ -21,7 +21,7 @@ pub use record::{
     InvalidExtensionRecord, InvalidExtensionValue, InvalidExtensions, KRecord, LRecord,
     MissingExtensionValue, NRecord, OutsideAirTemperature, Record, SatellitesInUse,
     TaskDeclaration, TaskPoint, TotalEnergyVario, TrueAirspeed, TrueTrack, VerticalAcceleration,
-    WindDirection, WindVelocity, split_latitude, split_longitude,
+    WindDirection, WindSpeed, WindVelocity, split_latitude, split_longitude,
 };
 pub use text::{InvalidText, Text};
 pub use tlc::{InvalidTlc, Tlc};

@@ -141,6 +141,10 @@ impl Tlc {
     ///
     /// See [`WindVelocity`](crate::WindVelocity).
     pub const WVE: Tlc = Tlc::new(*b"WVE");
+    /// Wind speed, which some flight recorders write instead of `WVE`.
+    ///
+    /// See [`WindSpeed`](crate::WindSpeed).
+    pub const WSP: Tlc = Tlc::new(*b"WSP");
 
     /// Creates a standard TLC from bytes that are known at compile time.
     ///
