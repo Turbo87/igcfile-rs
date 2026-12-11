@@ -138,17 +138,25 @@ trait Decimal: Sized {
     fn to_steps(self, steps_per_unit: u16) -> Option<i32>;
 }
 
-impl Decimal for u16 {
-    fn from_steps(steps: i32, steps_per_unit: u16) -> Option<u16> {
-        let steps_per_unit = i32::from(steps_per_unit);
-        let whole = steps % steps_per_unit == 0;
-        whole.then(|| u16::try_from(steps / steps_per_unit).ok())?
-    }
+/// Implements [`Decimal`] for unsigned integer types, which hold only whole
+/// units.
+macro_rules! unsigned_decimal {
+    ($($integer:ty),+) => {$(
+        impl Decimal for $integer {
+            fn from_steps(steps: i32, steps_per_unit: u16) -> Option<$integer> {
+                let steps_per_unit = i32::from(steps_per_unit);
+                let whole = steps % steps_per_unit == 0;
+                whole.then(|| <$integer>::try_from(steps / steps_per_unit).ok())?
+            }
 
-    fn to_steps(self, steps_per_unit: u16) -> Option<i32> {
-        i32::from(self).checked_mul(i32::from(steps_per_unit))
-    }
+            fn to_steps(self, steps_per_unit: u16) -> Option<i32> {
+                i32::from(self).checked_mul(i32::from(steps_per_unit))
+            }
+        }
+    )+};
 }
+
+unsigned_decimal!(u16);
 
 impl Decimal for f64 {
     fn from_steps(steps: i32, steps_per_unit: u16) -> Option<f64> {
