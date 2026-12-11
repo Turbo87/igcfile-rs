@@ -317,6 +317,6 @@ decimal_marker! {
     /// The extension has 5 digits in hundredths of a km/h. The specification
     /// also mentions a wind direction for `WVE`, but this type holds only the
     /// speed. [`WindDirection`] holds the direction.
-    WindSpeed: WVE as f64,
+    WindVelocity: WVE as f64,
     5 => Format::unsigned(100),
 }

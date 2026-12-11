@@ -20,7 +20,7 @@ pub use record::{
     FlightDate, GRecord, GroundSpeed, HRecord, HSource, HValue, InvalidExtensionField,
     InvalidExtensionRecord, InvalidExtensionValue, InvalidExtensions, KRecord, LRecord,
     MissingExtensionValue, NRecord, OutsideAirTemperature, Record, TaskDeclaration, TaskPoint,
-    TotalEnergyVario, TrueAirspeed, TrueTrack, VerticalAcceleration, WindDirection, WindSpeed,
+    TotalEnergyVario, TrueAirspeed, TrueTrack, VerticalAcceleration, WindDirection, WindVelocity,
     split_latitude, split_longitude,
 };
 pub use text::{InvalidText, Text};

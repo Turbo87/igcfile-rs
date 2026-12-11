@@ -133,9 +133,9 @@ impl Tlc {
     ///
     /// See [`WindDirection`](crate::WindDirection).
     pub const WDI: Tlc = Tlc::new(*b"WDI");
-    /// Wind speed.
+    /// Wind velocity.
     ///
-    /// See [`WindSpeed`](crate::WindSpeed).
+    /// See [`WindVelocity`](crate::WindVelocity).
     pub const WVE: Tlc = Tlc::new(*b"WVE");
 
     /// Creates a standard TLC from bytes that are known at compile time.
