@@ -138,17 +138,25 @@ trait Decimal: Sized {
     fn to_steps(self, steps_per_unit: u16) -> Option<i32>;
 }
 
-impl Decimal for u16 {
-    fn from_steps(steps: i32, steps_per_unit: u16) -> Option<u16> {
-        let steps_per_unit = i32::from(steps_per_unit);
-        let whole = steps % steps_per_unit == 0;
-        whole.then(|| u16::try_from(steps / steps_per_unit).ok())?
-    }
+/// Implements [`Decimal`] for unsigned integer types, which hold only whole
+/// units.
+macro_rules! unsigned_decimal {
+    ($($integer:ty),+) => {$(
+        impl Decimal for $integer {
+            fn from_steps(steps: i32, steps_per_unit: u16) -> Option<$integer> {
+                let steps_per_unit = i32::from(steps_per_unit);
+                let whole = steps % steps_per_unit == 0;
+                whole.then(|| <$integer>::try_from(steps / steps_per_unit).ok())?
+            }
 
-    fn to_steps(self, steps_per_unit: u16) -> Option<i32> {
-        i32::from(self).checked_mul(i32::from(steps_per_unit))
-    }
+            fn to_steps(self, steps_per_unit: u16) -> Option<i32> {
+                i32::from(self).checked_mul(i32::from(steps_per_unit))
+            }
+        }
+    )+};
 }
+
+unsigned_decimal!(u8, u16);
 
 impl Decimal for f64 {
     fn from_steps(steps: i32, steps_per_unit: u16) -> Option<f64> {
@@ -231,6 +239,15 @@ decimal_marker! {
     /// number of metres.
     FixAccuracy: FXA as u16,
     3 => Format::unsigned(1),
+}
+
+decimal_marker! {
+    /// The number of satellites in use ([TLC](crate::Tlc) `SIU`).
+    ///
+    /// It is the number of satellites that the GNSS receiver uses for the fix.
+    /// The extension has 2 digits.
+    SatellitesInUse: SIU as u8,
+    2 => Format::unsigned(1),
 }
 
 decimal_marker! {
@@ -317,6 +334,20 @@ decimal_marker! {
     /// The extension has 5 digits in hundredths of a km/h. The specification
     /// also mentions a wind direction for `WVE`, but this type holds only the
     /// speed. [`WindDirection`] holds the direction.
-    WindSpeed: WVE as f64,
+    WindVelocity: WVE as f64,
+    5 => Format::unsigned(100),
+}
+
+decimal_marker! {
+    /// The wind speed ([TLC](crate::Tlc) `WSP`), in km/h.
+    ///
+    /// `WSP` is not in the specification. Some LXNAV and Naviter flight
+    /// recorders write it in `K` records instead of `WVE`, which
+    /// [`WindVelocity`] reads. [`WindDirection`] holds the direction.
+    ///
+    /// The extension has 5 digits in hundredths of a km/h, as LXNAV flight
+    /// recorders write it. Naviter flight recorders write 3 digits in a unit
+    /// that is not documented, so 3 digits decode to `None`.
+    WindSpeed: WSP as f64,
     5 => Format::unsigned(100),
 }

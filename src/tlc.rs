@@ -49,6 +49,10 @@ impl Tlc {
     /// The `FXA` header holds it for the whole file, and an extension holds
     /// it for each fix as [`FixAccuracy`](crate::FixAccuracy).
     pub const FXA: Tlc = Tlc::new(*b"FXA");
+    /// Number of satellites in use.
+    ///
+    /// See [`SatellitesInUse`](crate::SatellitesInUse).
+    pub const SIU: Tlc = Tlc::new(*b"SIU");
     /// Altitude datum of the GNSS altitude, in the `ALG` header.
     ///
     /// See [`AltitudeDatum`](crate::AltitudeDatum).
@@ -133,10 +137,14 @@ impl Tlc {
     ///
     /// See [`WindDirection`](crate::WindDirection).
     pub const WDI: Tlc = Tlc::new(*b"WDI");
-    /// Wind speed.
+    /// Wind velocity.
+    ///
+    /// See [`WindVelocity`](crate::WindVelocity).
+    pub const WVE: Tlc = Tlc::new(*b"WVE");
+    /// Wind speed, which some flight recorders write instead of `WVE`.
     ///
     /// See [`WindSpeed`](crate::WindSpeed).
-    pub const WVE: Tlc = Tlc::new(*b"WVE");
+    pub const WSP: Tlc = Tlc::new(*b"WSP");
 
     /// Creates a standard TLC from bytes that are known at compile time.
     ///
@@ -145,8 +153,8 @@ impl Tlc {
     ///
     /// ```
     /// # use igcfile::Tlc;
-    /// const SIU: Tlc = Tlc::new(*b"SIU");
-    /// assert_eq!(SIU.as_str(), "SIU");
+    /// const RAI: Tlc = Tlc::new(*b"RAI");
+    /// assert_eq!(RAI.as_str(), "RAI");
     /// ```
     ///
     /// # Panics

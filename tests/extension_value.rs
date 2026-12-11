@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use igcfile::{
     EngineNoiseLevel, ExtensionRecord, ExtensionValue, Extensions, FixAccuracy, GroundSpeed,
-    InvalidExtensionValue, OutsideAirTemperature, Tlc, TotalEnergyVario, TrueAirspeed, TrueTrack,
-    VerticalAcceleration, WindDirection, WindSpeed,
+    InvalidExtensionValue, OutsideAirTemperature, SatellitesInUse, Tlc, TotalEnergyVario,
+    TrueAirspeed, TrueTrack, VerticalAcceleration, WindDirection, WindSpeed, WindVelocity,
 };
 
 /// Extensions in a back-to-back layout of `entries`.
@@ -23,6 +23,12 @@ fn whole_unit_values_decode_from_three_digits() {
 }
 
 #[test]
+fn satellite_counts_decode_from_two_digits() {
+    assert_eq!(SatellitesInUse::decode(b"09"), Some(9));
+    assert_eq!(SatellitesInUse::decode(b"12"), Some(12));
+}
+
+#[test]
 fn scales_depend_on_the_width() {
     assert_eq!(GroundSpeed::decode(b"12345"), Some(123.45));
     assert_eq!(GroundSpeed::decode(b"123"), Some(123.0));
@@ -33,7 +39,8 @@ fn scales_depend_on_the_width() {
     assert_eq!(VerticalAcceleration::decode(b"0102"), Some(1.02));
     assert_eq!(VerticalAcceleration::decode(b"011"), Some(1.1));
     assert_eq!(OutsideAirTemperature::decode(b"0215"), Some(21.5));
-    assert_eq!(WindSpeed::decode(b"01250"), Some(12.5));
+    assert_eq!(WindVelocity::decode(b"01250"), Some(12.5));
+    assert_eq!(WindSpeed::decode(b"08193"), Some(81.93));
 }
 
 #[test]
@@ -66,9 +73,12 @@ fn unavailable_values_and_sentinels_decode_to_none() {
 #[test]
 fn unlisted_widths_decode_to_none() {
     assert_eq!(FixAccuracy::decode(b"0012"), None);
+    assert_eq!(SatellitesInUse::decode(b"009"), None);
     assert_eq!(GroundSpeed::decode(b"1234"), None);
     assert_eq!(OutsideAirTemperature::decode(b"021"), None);
-    assert_eq!(WindSpeed::decode(b"012"), None);
+    assert_eq!(WindVelocity::decode(b"012"), None);
+    // Naviter flight recorders write `WSP` with 3 digits in an unknown unit.
+    assert_eq!(WindSpeed::decode(b"683"), None);
     assert_eq!(EngineNoiseLevel::decode(b""), None);
 }
 
@@ -96,6 +106,7 @@ fn encoding_rejects_values_that_dont_fit() {
     let unfit = Err(InvalidExtensionValue);
     let mut field = [b'x'; 3];
     assert_eq!(FixAccuracy::encode(1000, &mut field), unfit);
+    assert_eq!(SatellitesInUse::encode(100, &mut [b'x'; 2]), unfit);
     assert_eq!(GroundSpeed::encode(999.5, &mut field), unfit);
     assert_eq!(GroundSpeed::encode(-1.0, &mut field), unfit);
     assert_eq!(GroundSpeed::encode(f64::NAN, &mut field), unfit);
@@ -131,6 +142,7 @@ fn assert_decoded_values_encode_back<T: ExtensionValue>(width: u32) {
 #[test]
 fn decoded_values_encode_back_to_the_same_bytes() {
     assert_decoded_values_encode_back::<FixAccuracy>(3);
+    assert_decoded_values_encode_back::<SatellitesInUse>(2);
     assert_decoded_values_encode_back::<EngineNoiseLevel>(3);
     assert_decoded_values_encode_back::<GroundSpeed>(5);
     assert_decoded_values_encode_back::<GroundSpeed>(3);
@@ -143,6 +155,7 @@ fn decoded_values_encode_back_to_the_same_bytes() {
     assert_decoded_values_encode_back::<VerticalAcceleration>(3);
     assert_decoded_values_encode_back::<OutsideAirTemperature>(4);
     assert_decoded_values_encode_back::<WindDirection>(3);
+    assert_decoded_values_encode_back::<WindVelocity>(5);
     assert_decoded_values_encode_back::<WindSpeed>(5);
 }
 

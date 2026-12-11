@@ -15,8 +15,8 @@ mod value;
 pub use builder::{ExtensionsBuilder, InvalidExtensionField, MissingExtensionValue};
 pub use value::{
     EngineNoiseLevel, ExtensionValue, FixAccuracy, GroundSpeed, InvalidExtensionValue,
-    OutsideAirTemperature, TotalEnergyVario, TrueAirspeed, TrueTrack, VerticalAcceleration,
-    WindDirection, WindSpeed,
+    OutsideAirTemperature, SatellitesInUse, TotalEnergyVario, TrueAirspeed, TrueTrack,
+    VerticalAcceleration, WindDirection, WindSpeed, WindVelocity,
 };
 
 /// The most entries of an extension layout, because the count field of an
