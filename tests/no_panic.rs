@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use igcfile::{
     EngineNoiseLevel, FixAccuracy, GroundSpeed, OutsideAirTemperature, Policy, Reader, Record,
-    TotalEnergyVario, TrueAirspeed, TrueTrack, VerticalAcceleration, WindDirection, WindVelocity,
+    SatellitesInUse, TotalEnergyVario, TrueAirspeed, TrueTrack, VerticalAcceleration,
+    WindDirection, WindVelocity,
 };
 use proptest::prelude::*;
 
@@ -150,6 +151,7 @@ fn read(bytes: Vec<u8>) {
             };
             let _ = (
                 extensions.get::<FixAccuracy>(),
+                extensions.get::<SatellitesInUse>(),
                 extensions.get::<EngineNoiseLevel>(),
                 extensions.get::<GroundSpeed>(),
                 extensions.get::<TrueTrack>(),

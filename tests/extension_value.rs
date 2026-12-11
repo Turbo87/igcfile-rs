@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use igcfile::{
     EngineNoiseLevel, ExtensionRecord, ExtensionValue, Extensions, FixAccuracy, GroundSpeed,
-    InvalidExtensionValue, OutsideAirTemperature, Tlc, TotalEnergyVario, TrueAirspeed, TrueTrack,
-    VerticalAcceleration, WindDirection, WindVelocity,
+    InvalidExtensionValue, OutsideAirTemperature, SatellitesInUse, Tlc, TotalEnergyVario,
+    TrueAirspeed, TrueTrack, VerticalAcceleration, WindDirection, WindVelocity,
 };
 
 /// Extensions in a back-to-back layout of `entries`.
@@ -20,6 +20,12 @@ fn whole_unit_values_decode_from_three_digits() {
     assert_eq!(EngineNoiseLevel::decode(b"999"), Some(999));
     assert_eq!(TrueTrack::decode(b"359"), Some(359));
     assert_eq!(WindDirection::decode(b"000"), Some(0));
+}
+
+#[test]
+fn satellite_counts_decode_from_two_digits() {
+    assert_eq!(SatellitesInUse::decode(b"09"), Some(9));
+    assert_eq!(SatellitesInUse::decode(b"12"), Some(12));
 }
 
 #[test]
@@ -66,6 +72,7 @@ fn unavailable_values_and_sentinels_decode_to_none() {
 #[test]
 fn unlisted_widths_decode_to_none() {
     assert_eq!(FixAccuracy::decode(b"0012"), None);
+    assert_eq!(SatellitesInUse::decode(b"009"), None);
     assert_eq!(GroundSpeed::decode(b"1234"), None);
     assert_eq!(OutsideAirTemperature::decode(b"021"), None);
     assert_eq!(WindVelocity::decode(b"012"), None);
@@ -96,6 +103,7 @@ fn encoding_rejects_values_that_dont_fit() {
     let unfit = Err(InvalidExtensionValue);
     let mut field = [b'x'; 3];
     assert_eq!(FixAccuracy::encode(1000, &mut field), unfit);
+    assert_eq!(SatellitesInUse::encode(100, &mut [b'x'; 2]), unfit);
     assert_eq!(GroundSpeed::encode(999.5, &mut field), unfit);
     assert_eq!(GroundSpeed::encode(-1.0, &mut field), unfit);
     assert_eq!(GroundSpeed::encode(f64::NAN, &mut field), unfit);
@@ -131,6 +139,7 @@ fn assert_decoded_values_encode_back<T: ExtensionValue>(width: u32) {
 #[test]
 fn decoded_values_encode_back_to_the_same_bytes() {
     assert_decoded_values_encode_back::<FixAccuracy>(3);
+    assert_decoded_values_encode_back::<SatellitesInUse>(2);
     assert_decoded_values_encode_back::<EngineNoiseLevel>(3);
     assert_decoded_values_encode_back::<GroundSpeed>(5);
     assert_decoded_values_encode_back::<GroundSpeed>(3);

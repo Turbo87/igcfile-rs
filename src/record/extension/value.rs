@@ -156,7 +156,7 @@ macro_rules! unsigned_decimal {
     )+};
 }
 
-unsigned_decimal!(u16);
+unsigned_decimal!(u8, u16);
 
 impl Decimal for f64 {
     fn from_steps(steps: i32, steps_per_unit: u16) -> Option<f64> {
@@ -239,6 +239,15 @@ decimal_marker! {
     /// number of metres.
     FixAccuracy: FXA as u16,
     3 => Format::unsigned(1),
+}
+
+decimal_marker! {
+    /// The number of satellites in use ([TLC](crate::Tlc) `SIU`).
+    ///
+    /// It is the number of satellites that the GNSS receiver uses for the fix.
+    /// The extension has 2 digits.
+    SatellitesInUse: SIU as u8,
+    2 => Format::unsigned(1),
 }
 
 decimal_marker! {
