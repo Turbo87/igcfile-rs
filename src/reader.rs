@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use bytes::Bytes;
+use bytes::{Buf, Bytes};
 
 use crate::dating::Dating;
 use crate::record::b::FIRST_EXTENSION_BYTE;
@@ -10,6 +10,9 @@ use crate::{
     ARecord, BRecord, CRecord, DRecord, ERecord, ExtensionRecord, FRecord, GRecord, HRecord,
     HValue, KRecord, LRecord, NRecord, Policy, Record, Timestamp,
 };
+
+/// The UTF-8 byte order mark.
+const BYTE_ORDER_MARK: &[u8] = "\u{feff}".as_bytes();
 
 /// Reads an IGC file line by line.
 ///
@@ -25,6 +28,11 @@ use crate::{
 /// an LF alone, at a run of CRs, or at a run of CRs and one LF.
 /// [`Violation::NonCrlfLineEnding`] reports these line endings unless the
 /// policy allows them.
+///
+/// The specification forbids flight recorders to write a byte order mark, but
+/// requires readers to ignore it. The reader ignores a UTF-8 byte order mark at
+/// the start of the input with every policy. Anywhere else, its bytes are
+/// [outside the character set](Violation::BytesOutsideCharset).
 ///
 /// Some records depend on the lines before them. The reader keeps this state:
 ///
@@ -79,7 +87,7 @@ use crate::{
 /// ```
 #[derive(Debug, Clone)]
 pub struct Reader {
-    /// The whole file.
+    /// The whole file, without a byte order mark at its start.
     input: Bytes,
     /// The index in `input` of the first byte of the next line.
     position: usize,
@@ -300,8 +308,12 @@ impl Reader {
     ///
     /// The input can be a `Vec<u8>`, a `&'static [u8]` or a [`Bytes`].
     pub fn new(input: impl Into<Bytes>, policy: Policy) -> Reader {
+        let mut input = input.into();
+        if input.starts_with(BYTE_ORDER_MARK) {
+            input.advance(BYTE_ORDER_MARK.len());
+        }
         Reader {
-            input: input.into(),
+            input,
             position: 0,
             line_number: 0,
             policy,
