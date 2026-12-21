@@ -215,7 +215,7 @@ pub enum InvalidExtensions {
     LengthMismatch,
     /// A `LAD`, `LOD` or `TDS` value has other bytes than digits.
     #[error("a LAD, LOD or TDS value isn't all digits")]
-    NotDigits,
+    InvalidDigits,
 }
 
 /// The TLCs whose values add decimal digits to a field of the fix: `LAD` and
@@ -423,8 +423,8 @@ impl Extensions {
     /// - [`InvalidExtensions::ControlByte`] when a byte is below 0x20.
     /// - [`InvalidExtensions::LengthMismatch`] when the bytes do not have the
     ///   length that the layout declares.
-    /// - [`InvalidExtensions::NotDigits`] when a `LAD`, `LOD` or `TDS` value
-    ///   has other bytes than digits.
+    /// - [`InvalidExtensions::InvalidDigits`] when a `LAD`, `LOD` or `TDS`
+    ///   value has other bytes than digits.
     pub fn new(
         layout: Arc<ExtensionRecord>,
         bytes: impl Into<Bytes>,
@@ -444,8 +444,9 @@ impl Extensions {
     /// # Errors
     ///
     /// - [`InvalidExtensions::ControlByte`] when a byte is below 0x20.
-    /// - [`InvalidExtensions::NotDigits`] when the length matches the layout
-    ///   and a `LAD`, `LOD` or `TDS` value has other bytes than digits.
+    /// - [`InvalidExtensions::InvalidDigits`] when the length matches the
+    ///   layout and a `LAD`, `LOD` or `TDS` value has other bytes than
+    ///   digits.
     pub fn new_lenient(
         layout: Arc<ExtensionRecord>,
         bytes: impl Into<Bytes>,
@@ -468,7 +469,7 @@ impl Extensions {
             .digit_values()
             .all(|(_, value)| value.iter().all(u8::is_ascii_digit));
         if !digits {
-            return Err(InvalidExtensions::NotDigits);
+            return Err(InvalidExtensions::InvalidDigits);
         }
         Ok(extensions)
     }

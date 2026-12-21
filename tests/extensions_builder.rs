@@ -90,9 +90,9 @@ fn setting_rejects_undeclared_codes_and_fields_that_dont_fit() {
     assert_eq!(builder.set::<FixAccuracy>(1000), value);
     // `LAD` and `TDS` values must be digits, so they can't be unavailable
     // either.
-    let not_digits = Err(InvalidExtensionField::NotDigits);
-    assert_eq!(builder.set_unavailable(Tlc::LAD), not_digits);
-    assert_eq!(builder.set_bytes(Tlc::TDS, b"1-"), not_digits);
+    let invalid = Err(InvalidExtensionField::InvalidDigits);
+    assert_eq!(builder.set_unavailable(Tlc::LAD), invalid);
+    assert_eq!(builder.set_bytes(Tlc::TDS, b"1-"), invalid);
 }
 
 #[test]

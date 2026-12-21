@@ -78,7 +78,7 @@ pub enum InvalidExtensionField {
     ///
     /// These TLCs cannot be unavailable, so `?` bytes also cause this error.
     #[error("a LAD, LOD or TDS value isn't all digits")]
-    NotDigits,
+    InvalidDigits,
     /// The typed value does not fit the extension.
     #[error(transparent)]
     Value(#[from] InvalidExtensionValue),
@@ -117,8 +117,8 @@ impl ExtensionsBuilder {
     /// - [`InvalidExtensionField::Value`] when the value does not fit the
     ///   declared width.
     /// - [`InvalidExtensionField::ControlByte`] and
-    ///   [`InvalidExtensionField::NotDigits`] when `T` writes bytes that the
-    ///   extension cannot hold.
+    ///   [`InvalidExtensionField::InvalidDigits`] when `T` writes bytes that
+    ///   the extension cannot hold.
     pub fn set<T: ExtensionValue>(&mut self, value: T::Value) -> Result<(), InvalidExtensionField>
     where
         T::Value: Clone,
@@ -136,8 +136,8 @@ impl ExtensionsBuilder {
     ///   the declared width.
     /// - [`InvalidExtensionField::ControlByte`] when `bytes` holds a byte below
     ///   0x20.
-    /// - [`InvalidExtensionField::NotDigits`] when the TLC is `LAD`, `LOD` or
-    ///   `TDS` and `bytes` has other bytes than digits.
+    /// - [`InvalidExtensionField::InvalidDigits`] when the TLC is `LAD`, `LOD`
+    ///   or `TDS` and `bytes` has other bytes than digits.
     pub fn set_bytes(&mut self, code: Tlc, bytes: &[u8]) -> Result<(), InvalidExtensionField> {
         self.set_fields(code, |field| {
             if field.len() != bytes.len() {
@@ -155,8 +155,8 @@ impl ExtensionsBuilder {
     ///
     /// - [`InvalidExtensionField::UndeclaredCode`] when the layout does not
     ///   declare the TLC.
-    /// - [`InvalidExtensionField::NotDigits`] when the TLC is `LAD`, `LOD` or
-    ///   `TDS`, because their values must be digits.
+    /// - [`InvalidExtensionField::InvalidDigits`] when the TLC is `LAD`, `LOD`
+    ///   or `TDS`, because their values must be digits.
     pub fn set_unavailable(&mut self, code: Tlc) -> Result<(), InvalidExtensionField> {
         self.set_fields(code, |field| {
             field.fill(b'?');
@@ -226,7 +226,7 @@ impl ExtensionsBuilder {
                 return Err(InvalidExtensionField::ControlByte);
             }
             if !has_required_digits(code, field) {
-                return Err(InvalidExtensionField::NotDigits);
+                return Err(InvalidExtensionField::InvalidDigits);
             }
         }
         self.set_entries |= mask;
