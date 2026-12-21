@@ -1215,18 +1215,20 @@ fn k_records_without_a_time_are_malformed() {
 }
 
 #[test]
-fn lad_lod_and_tds_values_that_arent_all_digits_are_malformed() {
+fn lad_lod_and_tds_values_are_all_digits_or_all_unavailable() {
     let i_line = "I033637LAD3839LOD4040TDS";
-    for extensions in ["4?451", "45-51", "4545 "] {
+    for extensions in ["4?451", "45?51", "45-51", "4545 "] {
         let input = format!("{i_line}\r\n{FIX}{extensions}\r\n");
         for policy in [Policy::strict(), Policy::lenient()] {
             let lines = read(input.as_bytes(), policy);
             assert_eq!(lines[1], malformed(2, b'B'), "{extensions}");
         }
     }
-    let input = dated(&format!("{i_line}\r\n{FIX}45451\r\n"));
     let layout = layout(&[(Tlc::LAD, 2), (Tlc::LOD, 2), (Tlc::TDS, 1)]);
-    let extensions = Extensions::new(layout, &b"45451"[..]).unwrap();
-    let lines = read(input.as_bytes(), Policy::strict());
-    assert_eq!(lines[2], extended_b_line(3, extensions));
+    for bytes in ["45451", "??451", "?????"] {
+        let input = dated(&format!("{i_line}\r\n{FIX}{bytes}\r\n"));
+        let extensions = Extensions::new(layout.clone(), bytes).unwrap();
+        let lines = read(input.as_bytes(), Policy::strict());
+        assert_eq!(lines[2], extended_b_line(3, extensions));
+    }
 }

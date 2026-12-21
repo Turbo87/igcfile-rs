@@ -235,7 +235,8 @@ fn fix() -> impl Strategy<Value = BRecord> {
 
 /// Extensions for `layout`, some of them with a length that differs from it.
 ///
-/// `LAD`, `LOD` and `TDS` values are digits, as `Extensions` requires.
+/// `LAD`, `LOD` and `TDS` values are all digits or all `?`, as `Extensions`
+/// requires.
 fn extensions(layout: Arc<ExtensionRecord>) -> impl Strategy<Value = Extensions> {
     let last_entry = layout.entries().last();
     let length = last_entry.map_or(0, |entry| {
@@ -245,7 +246,10 @@ fn extensions(layout: Arc<ExtensionRecord>) -> impl Strategy<Value = Extensions>
         3 => proptest::string::string_regex(&format!("[ -}}]{{{length}}}")).unwrap(),
         1 => proptest::string::string_regex("[ -}]{0,20}").unwrap(),
     ];
-    let digits = proptest::string::string_regex(&format!("[0-9]{{{length}}}")).unwrap();
+    let digits = prop_oneof![
+        3 => proptest::string::string_regex(&format!("[0-9]{{{length}}}")).unwrap(),
+        1 => Just("?".repeat(length)),
+    ];
     (bytes, digits).prop_map(move |(bytes, digits)| {
         let bytes = with_digits(&layout, bytes.into_bytes(), digits.as_bytes());
         Extensions::new_lenient(layout.clone(), bytes).unwrap()

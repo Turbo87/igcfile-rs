@@ -151,10 +151,10 @@ impl BRecord {
     /// digits move the value away from zero, so a southern latitude stays
     /// negative.
     ///
-    /// Without a `LAD` value in the [extensions](BRecord::extensions), this
-    /// returns [`BRecord::latitude`].
+    /// Without a `LAD` value in the [extensions](BRecord::extensions), or when
+    /// its bytes are `?`, this returns [`BRecord::latitude`].
     pub fn lat(&self) -> f64 {
-        with_digits(self.latitude, self.extensions.get_bytes(Tlc::LAD))
+        with_digits(self.latitude, self.extensions.get_digits(Tlc::LAD))
     }
 
     /// Returns the longitude with the digits of a `LOD` extension.
@@ -164,10 +164,10 @@ impl BRecord {
     /// digits move the value away from zero, so a western longitude stays
     /// negative.
     ///
-    /// Without a `LOD` value in the [extensions](BRecord::extensions), this
-    /// returns [`BRecord::longitude`].
+    /// Without a `LOD` value in the [extensions](BRecord::extensions), or when
+    /// its bytes are `?`, this returns [`BRecord::longitude`].
     pub fn lon(&self) -> f64 {
-        with_digits(self.longitude, self.extensions.get_bytes(Tlc::LOD))
+        with_digits(self.longitude, self.extensions.get_digits(Tlc::LOD))
     }
 
     /// Returns the time with the fraction of the second of a `TDS` extension.
@@ -177,10 +177,10 @@ impl BRecord {
     /// method ignores them. The [`Reader`](crate::Reader) dates a fix with
     /// this time.
     ///
-    /// Without a `TDS` value in the [extensions](BRecord::extensions), this
-    /// returns [`BRecord::time`].
+    /// Without a `TDS` value in the [extensions](BRecord::extensions), or when
+    /// its bytes are `?`, this returns [`BRecord::time`].
     pub fn time(&self) -> Time {
-        let Some(digits) = self.extensions.get_bytes(Tlc::TDS) else {
+        let Some(digits) = self.extensions.get_digits(Tlc::TDS) else {
             return self.time;
         };
         let digits = digits.iter().chain(iter::repeat(&b'0'));
@@ -344,8 +344,7 @@ fn split_coordinate<const N: usize>(degrees: f64) -> (f64, [u8; N]) {
 /// Adds `digits` to `degrees` as more digits of the minutes after the
 /// thousandths, away from zero.
 ///
-/// The `digits` are ASCII digits, which [`Extensions`] checks for `LAD` and
-/// `LOD`.
+/// The `digits` are ASCII digits, as [`Extensions::get_digits()`] returns them.
 fn with_digits(degrees: f64, digits: Option<&[u8]>) -> f64 {
     let Some(digits) = digits else {
         return degrees;

@@ -24,16 +24,16 @@ fn lenient_layout() -> Arc<ExtensionRecord> {
 
 #[test]
 fn builds_extensions_from_values_bytes_and_unavailable_fields() {
-    let layout = layout(&[(Tlc::FXA, 3), (Tlc::GSP, 5), (Tlc::LAD, 1), (Tlc::OAT, 4)]);
+    let layout = layout(&[(Tlc::FXA, 3), (Tlc::GSP, 5), (Tlc::LAD, 1), (Tlc::LOD, 2)]);
     let mut builder = Extensions::builder(layout.clone());
     builder.set::<FixAccuracy>(12).unwrap();
     builder.set::<GroundSpeed>(123.45).unwrap();
     builder.set_bytes(Tlc::LAD, b"7").unwrap();
-    builder.set_unavailable(Tlc::OAT).unwrap();
+    builder.set_unavailable(Tlc::LOD).unwrap();
     let extensions = builder.build().unwrap();
     assert_eq!(
         extensions,
-        Extensions::new(layout, &b"012123457????"[..]).unwrap()
+        Extensions::new(layout, &b"012123457??"[..]).unwrap()
     );
 }
 
@@ -88,11 +88,10 @@ fn setting_rejects_undeclared_codes_and_fields_that_dont_fit() {
     assert_eq!(builder.set_bytes(Tlc::FXA, b"0\t1"), control);
     let value = Err(InvalidExtensionField::Value(InvalidExtensionValue));
     assert_eq!(builder.set::<FixAccuracy>(1000), value);
-    // `LAD` and `TDS` values must be digits, so they can't be unavailable
-    // either.
+    // `LAD` and `TDS` values are all digits or all `?`.
     let invalid = Err(InvalidExtensionField::InvalidDigits);
-    assert_eq!(builder.set_unavailable(Tlc::LAD), invalid);
-    assert_eq!(builder.set_bytes(Tlc::TDS, b"1-"), invalid);
+    assert_eq!(builder.set_bytes(Tlc::LAD, b"a"), invalid);
+    assert_eq!(builder.set_bytes(Tlc::TDS, b"1?"), invalid);
 }
 
 #[test]

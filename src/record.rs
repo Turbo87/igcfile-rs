@@ -244,10 +244,12 @@ fn check_raw_bytes(bytes: &[u8]) -> Result<(), InvalidRecord> {
 /// `HHMMSS` time, and the extensions that `layout` declares follow them.
 ///
 /// Returns [`LineErrorKind::Malformed`] when there are fewer than 6 bytes, the
-/// time is not valid or a `LAD`, `LOD` or `TDS` value is not digits. Returns a
-/// [`Violation::ExtensionLengthMismatch`](crate::Violation::ExtensionLengthMismatch)
-/// when the extensions differ in length from `layout`, unless
-/// `allow_length_mismatch` is true.
+/// time is not valid or a `LAD`, `LOD` or `TDS` value is neither all digits nor
+/// all `?`.
+///
+/// Extensions that differ in length from `layout` are a
+/// [`Violation::ExtensionLengthMismatch`](crate::Violation::ExtensionLengthMismatch),
+/// unless `allow_length_mismatch` is true.
 fn parse_timed_extensions(
     bytes: &Bytes,
     layout: &Arc<ExtensionRecord>,
