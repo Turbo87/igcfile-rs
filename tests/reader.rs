@@ -194,21 +194,18 @@ fn unknown_record_letters_are_malformed() {
 }
 
 #[test]
-fn byte_order_marks_are_errors() {
-    // The UTF-8 byte order mark is above 0x7D. The lenient policy accepts such
-    // bytes, but 0xEF is then not a record letter.
+fn a_byte_order_mark_at_the_start_is_ignored() {
     let input = b"\xef\xbb\xbfAXCSAAA\r\n";
-    let outside = violation(1, Some(0xef), Violation::BytesOutsideCharset);
-    assert_eq!(read(input, Policy::strict()), [outside]);
-    assert_eq!(read(input, Policy::lenient()), [malformed(1, 0xef)]);
+    let expected = [a_line(1, a_record(b"XCS", "AAA"))];
+    assert_eq!(read(input, Policy::strict()), expected);
+    assert_eq!(read(input, Policy::lenient()), expected);
 }
 
 #[test]
-fn inputs_of_only_a_byte_order_mark_are_errors() {
+fn an_input_of_only_a_byte_order_mark_yields_no_lines() {
     let input = b"\xef\xbb\xbf";
-    let ending = violation(1, Some(0xef), Violation::NonCrlfLineEnding);
-    assert_eq!(read(input, Policy::strict()), [ending]);
-    assert_eq!(read(input, Policy::lenient()), [malformed(1, 0xef)]);
+    assert_eq!(read(input, Policy::strict()), []);
+    assert_eq!(read(input, Policy::lenient()), []);
 }
 
 #[test]
