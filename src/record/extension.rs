@@ -96,7 +96,8 @@ pub struct ExtensionRecord {
     ///
     /// Extensions that follow the layout have exactly this number of bytes.
     length: usize,
-    /// The `LAD`, `LOD` and `TDS` entries, whose values must be all digits.
+    /// The `LAD`, `LOD` and `TDS` entries, whose values must be all digits or
+    /// all `?`.
     digit_entries: Vec<ExtensionEntry>,
 }
 
@@ -192,7 +193,8 @@ pub enum InvalidExtensionRecord {
 /// [`Policy::allow_extension_length_mismatch()`](crate::Policy::allow_extension_length_mismatch).
 /// Then the positions of the extensions are not reliable, so every lookup
 /// returns `None` and [`Extensions::iter()`] yields nothing. When the length
-/// is correct, every `LAD`, `LOD` and `TDS` value has only digits.
+/// is correct, every `LAD`, `LOD` and `TDS` value is all digits, or all `?`
+/// when the digits are not available.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Extensions {
     layout: Arc<ExtensionRecord>,
@@ -213,14 +215,16 @@ pub enum InvalidExtensions {
     /// Only [`Extensions::new()`] returns it.
     #[error("the length of the extensions differs from the layout")]
     LengthMismatch,
-    /// A `LAD`, `LOD` or `TDS` value has other bytes than digits.
-    #[error("a LAD, LOD or TDS value isn't all digits")]
-    NotDigits,
+    /// A `LAD`, `LOD` or `TDS` value is neither all digits nor all `?`.
+    #[error("a LAD, LOD or TDS value is neither all digits nor all `?`")]
+    InvalidDigits,
 }
 
 /// The TLCs whose values add decimal digits to a field of the fix: `LAD` and
 /// `LOD` to the minutes of the latitude and longitude, and `TDS` to the
 /// seconds.
+///
+/// Their values are all digits, or all `?` when the digits are not available.
 const DIGIT_CODES: [Tlc; 3] = [Tlc::LAD, Tlc::LOD, Tlc::TDS];
 
 /// The settings of a [`Policy`](crate::Policy) that
@@ -423,8 +427,8 @@ impl Extensions {
     /// - [`InvalidExtensions::ControlByte`] when a byte is below 0x20.
     /// - [`InvalidExtensions::LengthMismatch`] when the bytes do not have the
     ///   length that the layout declares.
-    /// - [`InvalidExtensions::NotDigits`] when a `LAD`, `LOD` or `TDS` value
-    ///   has other bytes than digits.
+    /// - [`InvalidExtensions::InvalidDigits`] when a `LAD`, `LOD` or `TDS`
+    ///   value is neither all digits nor all `?`.
     pub fn new(
         layout: Arc<ExtensionRecord>,
         bytes: impl Into<Bytes>,
@@ -444,8 +448,9 @@ impl Extensions {
     /// # Errors
     ///
     /// - [`InvalidExtensions::ControlByte`] when a byte is below 0x20.
-    /// - [`InvalidExtensions::NotDigits`] when the length matches the layout
-    ///   and a `LAD`, `LOD` or `TDS` value has other bytes than digits.
+    /// - [`InvalidExtensions::InvalidDigits`] when the length matches the
+    ///   layout and a `LAD`, `LOD` or `TDS` value is neither all digits nor all
+    ///   `?`.
     pub fn new_lenient(
         layout: Arc<ExtensionRecord>,
         bytes: impl Into<Bytes>,
@@ -464,11 +469,11 @@ impl Extensions {
         bytes: Bytes,
     ) -> Result<Extensions, InvalidExtensions> {
         let extensions = Extensions { layout, bytes };
-        let digits = extensions
+        let valid = extensions
             .digit_values()
-            .all(|(_, value)| value.iter().all(u8::is_ascii_digit));
-        if !digits {
-            return Err(InvalidExtensions::NotDigits);
+            .all(|(_, value)| is_digits_or_unavailable(value));
+        if !valid {
+            return Err(InvalidExtensions::InvalidDigits);
         }
         Ok(extensions)
     }
@@ -498,6 +503,16 @@ impl Extensions {
             self.iter().find(find)
         };
         value.map(|(_, bytes)| bytes)
+    }
+
+    /// Returns the digits of the first extension with the TLC, which must be
+    /// `LAD`, `LOD` or `TDS`.
+    ///
+    /// Returns `None` when [`Extensions::get_bytes()`] does, and for `?` bytes.
+    pub(crate) fn get_digits(&self, code: Tlc) -> Option<&[u8]> {
+        // The value is all digits or all `?`, so the first byte is enough.
+        let value = self.get_bytes(code)?;
+        (value[0] != b'?').then_some(value)
     }
 
     /// Returns the typed value of the first extension with the TLC of `T`.
@@ -545,9 +560,10 @@ impl Extensions {
     }
 }
 
-/// Returns whether the value has only digits, or the TLC does not need that.
-fn has_required_digits(code: Tlc, value: &[u8]) -> bool {
-    !DIGIT_CODES.contains(&code) || value.iter().all(u8::is_ascii_digit)
+/// Returns whether the value is all digits, or all `?` for digits that are not
+/// available.
+fn is_digits_or_unavailable(value: &[u8]) -> bool {
+    value.iter().all(u8::is_ascii_digit) || value.iter().all(|&byte| byte == b'?')
 }
 
 /// Returns whether the entries leave a gap, before the first entry or between

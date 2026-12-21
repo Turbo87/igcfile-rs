@@ -78,6 +78,8 @@ fn lat_lon_and_time_return_the_fields_without_their_extensions() {
         // A length that differs from the layout hides every extension.
         extensions(&entries, b"12"),
         extensions(&entries, b"1234"),
+        // `?` bytes mean that the digits are not available.
+        extensions(&entries, b"???"),
     ] {
         let record = fix(LATITUDE, LONGITUDE, extensions);
         assert_eq!(record.lat(), LATITUDE);

@@ -59,16 +59,21 @@ fn default_has_an_empty_layout_and_no_bytes() {
 }
 
 #[test]
-fn both_reject_lad_lod_and_tds_values_that_arent_all_digits() {
+fn lad_lod_and_tds_values_are_all_digits_or_all_unavailable() {
     // `LAD`, `LOD` and `TDS` add digits to the coordinates and time of a fix.
     let entries = [(Tlc::LAD, 2), (Tlc::FXA, 3), (Tlc::LOD, 2), (Tlc::TDS, 1)];
     let layout = Arc::new(ExtensionRecord::contiguous(entries).unwrap());
-    let not_digits = Err(InvalidExtensions::NotDigits);
-    for bytes in [&b"4????120"[..], b"-1???120", b"45???-10", b"45???12?"] {
-        assert_eq!(Extensions::new(layout.clone(), bytes), not_digits);
-        assert_eq!(Extensions::new_lenient(layout.clone(), bytes), not_digits);
+    let invalid = Err(InvalidExtensions::InvalidDigits);
+    for bytes in [&b"4????120"[..], b"-1???120", b"45???-10", b"45???1?0"] {
+        assert_eq!(Extensions::new(layout.clone(), bytes), invalid);
+        assert_eq!(Extensions::new_lenient(layout.clone(), bytes), invalid);
     }
-    assert!(Extensions::new(layout.clone(), &b"45???120"[..]).is_ok());
+    for bytes in [&b"45???120"[..], b"??012120", b"45012???"] {
+        let extensions = Extensions::new(layout.clone(), bytes).unwrap();
+        assert_eq!(extensions.get_bytes(Tlc::LAD), Some(&bytes[..2]));
+        assert_eq!(extensions.get_bytes(Tlc::LOD), Some(&bytes[5..7]));
+        assert_eq!(extensions.get_bytes(Tlc::TDS), Some(&bytes[7..]));
+    }
     // With a length that differs from the layout, the positions of the values
     // are unreliable, so the digit check does not apply.
     assert!(Extensions::new_lenient(layout, &b"4????1200"[..]).is_ok());
@@ -85,6 +90,6 @@ fn checks_the_digits_of_every_entry_of_a_duplicate_code() {
     let layout = Arc::new(ExtensionRecord::new_lenient(entries).unwrap());
     let extensions = Extensions::new(layout.clone(), &b"1?2"[..]).unwrap();
     assert_eq!(extensions.get_bytes(Tlc::LAD), Some(&b"1"[..]));
-    let not_digits = Err(InvalidExtensions::NotDigits);
-    assert_eq!(Extensions::new(layout, &b"1?a"[..]), not_digits);
+    let invalid = Err(InvalidExtensions::InvalidDigits);
+    assert_eq!(Extensions::new(layout, &b"1?a"[..]), invalid);
 }
