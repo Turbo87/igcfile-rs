@@ -204,6 +204,29 @@ fn byte_order_marks_are_errors() {
 }
 
 #[test]
+fn inputs_of_only_a_byte_order_mark_are_errors() {
+    let input = b"\xef\xbb\xbf";
+    let ending = violation(1, Some(0xef), Violation::NonCrlfLineEnding);
+    assert_eq!(read(input, Policy::strict()), [ending]);
+    assert_eq!(read(input, Policy::lenient()), [malformed(1, 0xef)]);
+}
+
+#[test]
+fn byte_order_marks_after_the_start_are_errors() {
+    let second_mark = b"\xef\xbb\xbf\xef\xbb\xbfAXCSAAA\r\n";
+    let outside = |number| violation(number, Some(0xef), Violation::BytesOutsideCharset);
+    assert_eq!(read(second_mark, Policy::strict()), [outside(1)]);
+    assert_eq!(read(second_mark, Policy::lenient()), [malformed(1, 0xef)]);
+
+    let later_line = b"AXCSAAA\r\n\xef\xbb\xbfAXCSAAA\r\n";
+    let first_line = || a_line(1, a_record(b"XCS", "AAA"));
+    let expected = [first_line(), outside(2)];
+    assert_eq!(read(later_line, Policy::strict()), expected);
+    let expected = [first_line(), malformed(2, 0xef)];
+    assert_eq!(read(later_line, Policy::lenient()), expected);
+}
+
+#[test]
 fn bytes_outside_the_charset_violate_strict() {
     // The allowed bytes end at `}` (0x7D), so `~` is outside them too.
     let lines = read(b"AXCSAAA-\xc4\r\nAXCSAAA-~\r\n", Policy::strict());
