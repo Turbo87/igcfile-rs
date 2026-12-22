@@ -837,8 +837,8 @@ fn reads_b_records() {
         latitude: (52.0 * 60_000.0 + 6_343.0) / 60_000.0,
         longitude: -6_198.0 / 60_000.0,
         valid: true,
-        pressure_altitude: 587,
-        gnss_altitude: 558,
+        pressure_altitude: 587.0,
+        gnss_altitude: 558.0,
         extensions: Extensions::default(),
     };
     let south_east = BRecord {
@@ -846,8 +846,8 @@ fn reads_b_records() {
         latitude: -33.5,
         longitude: 180.0,
         valid: false,
-        pressure_altitude: -12,
-        gnss_altitude: -9999,
+        pressure_altitude: -12.0,
+        gnss_altitude: -9999.0,
         extensions: Extensions::default(),
     };
     let expected = [dte_line(1), b_line(2, north_west), b_line(3, south_east)];
@@ -870,8 +870,6 @@ fn b_records_with_invalid_values_are_malformed() {
         "B1101355206343X00006198WA0058700558",
         "B1101355206343N00006198XA0058700558",
         "B1101355206343N00006198WX0058700558",
-        "B1101355206343N00006198WA3276800558",
-        "B1101355206343N00006198WA0058732768",
     ];
     for line in lines {
         let lines = read(format!("{line}\r\n").as_bytes(), Policy::lenient());
@@ -894,8 +892,8 @@ fn b_records_with_uncarried_minutes_violate_strict() {
         latitude,
         longitude,
         valid: true,
-        pressure_altitude: 587,
-        gnss_altitude: 558,
+        pressure_altitude: 587.0,
+        gnss_altitude: 558.0,
         extensions: Extensions::default(),
     };
     let expected = [
@@ -923,15 +921,15 @@ fn b_records_with_misformatted_numbers_are_malformed() {
 }
 
 #[test]
-fn reads_altitudes_up_to_32767_metres() {
-    let input = dated("B1101355206343N00006198WA3276732767\r\n");
+fn reads_altitudes_up_to_99999_metres() {
+    let input = dated("B1101355206343N00006198WA9999999999\r\n");
     let fix = BRecord {
         time: Time::new(11, 1, 35).unwrap(),
         latitude: (52.0 * 60_000.0 + 6_343.0) / 60_000.0,
         longitude: -6_198.0 / 60_000.0,
         valid: true,
-        pressure_altitude: 32_767,
-        gnss_altitude: 32_767,
+        pressure_altitude: 99_999.0,
+        gnss_altitude: 99_999.0,
         extensions: Extensions::default(),
     };
     let expected = [dte_line(1), b_line(2, fix)];
@@ -1196,8 +1194,8 @@ fn extended_b_line(number: usize, extensions: Extensions) -> Item {
         latitude: (52.0 * 60_000.0 + 6_343.0) / 60_000.0,
         longitude: -6_198.0 / 60_000.0,
         valid: true,
-        pressure_altitude: 587,
-        gnss_altitude: 558,
+        pressure_altitude: 587.0,
+        gnss_altitude: 558.0,
         extensions,
     };
     b_line(number, record)

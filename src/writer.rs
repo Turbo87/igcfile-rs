@@ -46,8 +46,8 @@ use crate::{ExtensionRecord, Record};
 ///     latitude: 47.0 + 49.0 / 60.0,
 ///     longitude: 13.0 + 18.0 / 60.0,
 ///     valid: true,
-///     pressure_altitude: 500,
-///     gnss_altitude: 600,
+///     pressure_altitude: 500.0,
+///     gnss_altitude: 600.0,
 ///     extensions: Extensions::new(layout, &b"023"[..])?,
 /// }))?;
 ///
@@ -160,9 +160,9 @@ pub enum InvalidRecord {
     /// A longitude isn't finite or is beyond 180 degrees east or west.
     #[error("the longitude isn't between -180 and 180 degrees")]
     Longitude,
-    /// The pressure altitude or GNSS altitude of a fix is below -9999 metres,
-    /// which its 5 bytes can't hold.
-    #[error("the altitude is below -9999")]
+    /// The pressure altitude or GNSS altitude of a fix isn't finite or is
+    /// outside -9999 to 99999 metres, which its 5 bytes can't hold.
+    #[error("the altitude isn't between -9999 and 99999 metres")]
     Altitude,
     /// The satellites of an `F` record or the data of a `G` record hold a byte
     /// below 0x20.

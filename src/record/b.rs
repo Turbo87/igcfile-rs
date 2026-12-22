@@ -24,9 +24,6 @@ const BASIC_DATA_LENGTH: usize = 34;
 /// The byte positions of an `I` or `X` record use this count.
 pub(crate) const FIRST_EXTENSION_BYTE: u16 = 36;
 
-/// The lowest altitude in metres that a 5-byte altitude field holds.
-const MIN_ALTITUDE: i16 = -9999;
-
 /// A fix: the position and the altitudes of the aircraft at one time.
 ///
 /// The `B` record ("Fix") holds one fix. A flight recorder writes fixes at a
@@ -81,7 +78,7 @@ const MIN_ALTITUDE: i16 = -9999;
 /// for line in Reader::new(input.to_vec(), Policy::strict()) {
 ///     if let Record::B(fix) = line?.record {
 ///         assert!(fix.valid);
-///         assert_eq!((fix.pressure_altitude, fix.gnss_altitude), (587, 558));
+///         assert_eq!((fix.pressure_altitude, fix.gnss_altitude), (587.0, 558.0));
 ///         assert_eq!(fix.extensions.get::<FixAccuracy>(), Some(12));
 ///
 ///         // 52° 6.343' N in the basic data, 52° 6.34345' N with the LAD digits.
@@ -125,19 +122,24 @@ pub struct BRecord {
     ///
     /// A barometric sensor in the flight recorder measures the air pressure.
     /// The pressure altitude is the altitude that has this pressure in the
-    /// standard atmosphere. The [`Writer`](crate::Writer) rejects a value
-    /// below -9999 with [`InvalidRecord::Altitude`], because the 5-byte field
-    /// can't hold it.
-    pub pressure_altitude: i16,
+    /// standard atmosphere.
+    ///
+    /// The basic data holds it in whole metres, from -9999 to 99999. An
+    /// altitude of `-0000` is `-0.0`, so that it keeps its sign when the
+    /// [`Writer`](crate::Writer) writes it. The writer rounds to whole metres
+    /// and rejects a value outside this range with [`InvalidRecord::Altitude`].
+    pub pressure_altitude: f32,
     /// The GNSS altitude in metres, from the satellite receiver.
     ///
     /// The specification measures it against the WGS84 ellipsoid. An `ALG`
     /// header can name another datum, see [`AltitudeDatum`](crate::AltitudeDatum).
     /// The value means something only for a 3D fix, see
-    /// [fix validity](BRecord::valid). The [`Writer`](crate::Writer) rejects a
-    /// value below -9999 with [`InvalidRecord::Altitude`], because the 5-byte
-    /// field can't hold it.
-    pub gnss_altitude: i16,
+    /// [fix validity](BRecord::valid). The specification requires an altitude
+    /// of zero when the GNSS altitude is not available.
+    ///
+    /// The range, the sign of `-0000` and the rounding are the same as for the
+    /// [pressure altitude](BRecord::pressure_altitude).
+    pub gnss_altitude: f32,
     /// The extensions after the basic data, in the extension layout of the
     /// last `I` record ([`Record::I`](crate::Record::I)) or `X` record
     /// ([`Record::X`](crate::Record::X)).
@@ -219,9 +221,8 @@ impl BRecord {
     /// extensions.
     ///
     /// It checks the time, the position and the altitudes before it writes
-    /// the first byte. A time with a fraction of a second, a latitude or
-    /// longitude out of range and an altitude below -9999 are
-    /// [`InvalidRecord`] errors.
+    /// the first byte. A time with a fraction of a second and a latitude,
+    /// longitude or altitude out of range are [`InvalidRecord`] errors.
     pub(crate) fn write(&self, out: &mut impl io::Write) -> Result<(), WriteError> {
         check_time(self.time)?;
         let position = Position::check(self.latitude, self.longitude)?;
@@ -289,8 +290,8 @@ pub struct BRecordParsePolicy {
 ///     latitude,
 ///     longitude: -0.1033,
 ///     valid: true,
-///     pressure_altitude: 587,
-///     gnss_altitude: 558,
+///     pressure_altitude: 587.0,
+///     gnss_altitude: 558.0,
 ///     extensions: extensions.build()?,
 /// };
 /// assert!((fix.lat() - degrees).abs() < 1e-12);
@@ -398,8 +399,8 @@ fn parse_fields(bytes: &[u8]) -> Option<impl FnOnce(Extensions) -> BRecord> {
         b'V' => false,
         _ => return None,
     };
-    let pressure_altitude = altitude(&digits[24..29], negative_pressure)?;
-    let gnss_altitude = altitude(&digits[29..], negative_gnss)?;
+    let pressure_altitude = altitude(&digits[24..29], negative_pressure);
+    let gnss_altitude = altitude(&digits[29..], negative_gnss);
     Some(move |extensions| BRecord {
         time,
         latitude,
@@ -527,21 +528,30 @@ fn coordinate(
 /// Converts the digit values of a 5-byte altitude field to metres, negative
 /// after a `-`.
 ///
-/// It returns `None` above 32767 metres, which an `i16` can't hold.
-fn altitude(digits: &[u8], negative: bool) -> Option<i16> {
-    let metres = i16::try_from(value(digits)).ok()?;
-    Some(if negative { -metres } else { metres })
+/// An `f32` holds every number of 5 digits exactly, and `-0.0` for `-0000`.
+fn altitude(digits: &[u8], negative: bool) -> f32 {
+    let metres = value(digits) as f32;
+    if negative { -metres } else { metres }
 }
 
-/// Returns the 5-byte field of an altitude in metres.
+/// Rounds an altitude to whole metres and returns its 5-byte field.
 ///
-/// An altitude below -9999 is [`InvalidRecord::Altitude`].
-fn altitude_field(metres: i16) -> Result<[u8; 5], InvalidRecord> {
-    if metres < MIN_ALTITUDE {
+/// The sign bit decides about the `-`, so `-0.0` gives `-0000`. The reader
+/// reads this field as `-0.0`, and this keeps the sign on writing.
+///
+/// A value that isn't finite, or that is outside -9999 to 99999 metres after
+/// rounding, is [`InvalidRecord::Altitude`].
+fn altitude_field(altitude: f32) -> Result<[u8; 5], InvalidRecord> {
+    let negative = altitude.is_sign_negative();
+    let max = if negative { 9_999.0 } else { 99_999.0 };
+    let metres = altitude.abs().round();
+    // The comparison is false for NaN.
+    let in_range = metres <= max;
+    if !in_range {
         return Err(InvalidRecord::Altitude);
     }
-    let mut field = ascii_digits(metres.unsigned_abs().into());
-    if metres < 0 {
+    let mut field = ascii_digits(metres as u64);
+    if negative {
         field[0] = b'-';
     }
     Ok(field)

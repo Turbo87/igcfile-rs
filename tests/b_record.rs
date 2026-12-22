@@ -13,8 +13,8 @@ fn fix(latitude: f64, longitude: f64, extensions: Extensions) -> BRecord {
         latitude,
         longitude,
         valid: true,
-        pressure_altitude: 587,
-        gnss_altitude: 558,
+        pressure_altitude: 587.0,
+        gnss_altitude: 558.0,
         extensions,
     }
 }

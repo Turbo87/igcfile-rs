@@ -217,10 +217,17 @@ fn coordinate(max_degrees: u32) -> impl Strategy<Value = f64> {
     })
 }
 
+/// An altitude in whole metres, some of them zero with a negative sign.
+fn altitude() -> impl Strategy<Value = f32> {
+    let positive = (0..=99_999u32).prop_map(|metres| metres as f32);
+    let negative = (0..=9_999u16).prop_map(|metres| -f32::from(metres));
+    prop_oneof![positive, negative, Just(-0.0)]
+}
+
 /// A fix without extensions.
 fn fix() -> impl Strategy<Value = BRecord> {
     let position = (coordinate(90), coordinate(180), any::<bool>());
-    let altitudes = (-9999i16.., -9999i16..);
+    let altitudes = (altitude(), altitude());
     (time(), position, altitudes).prop_map(|(time, (latitude, longitude, valid), altitudes)| {
         BRecord {
             time,
@@ -411,12 +418,11 @@ fn write(records: &[Record]) -> Vec<u8> {
 }
 
 #[test]
-fn rewriting_a_negative_altitude_of_zero_loses_its_sign() {
+fn rewriting_a_negative_altitude_of_zero_keeps_its_sign() {
     let input = &b"HFDTE010524\r\nB1101355206343N00006198WA-0000-0000\r\n"[..];
     let reader = Reader::new(input, Policy::strict());
     let read: Vec<_> = reader.map(|line| line.unwrap().record).collect();
-    let written = b"HFDTE010524\r\nB1101355206343N00006198WA0000000000\r\n";
-    assert_eq!(write(&read), written);
+    assert_eq!(write(&read), input);
 }
 
 proptest! {
@@ -424,9 +430,13 @@ proptest! {
     fn reading_what_the_writer_wrote_gives_back_the_records(records in records()) {
         // The records include deviations from the specification, such as gaps
         // in a layout, which only the lenient policy accepts.
-        let reader = Reader::new(write(&records), Policy::lenient());
+        let written = write(&records);
+        let reader = Reader::new(written.clone(), Policy::lenient());
         let read: Vec<_> = reader.map(|line| line.unwrap().record).collect();
-        prop_assert_eq!(read, records);
+        prop_assert_eq!(&read, &records);
+        // Records that differ only in the sign of a zero are equal, but their
+        // bytes are not.
+        prop_assert_eq!(write(&read), written);
     }
 
     #[test]
@@ -444,8 +454,8 @@ proptest! {
             latitude,
             longitude,
             valid: true,
-            pressure_altitude: 587,
-            gnss_altitude: 558,
+            pressure_altitude: 587.0,
+            gnss_altitude: 558.0,
             extensions,
         };
         let written = write(&[dte(), Record::I(layout), Record::B(fix)]);
