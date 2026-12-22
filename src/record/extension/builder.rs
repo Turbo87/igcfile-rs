@@ -27,6 +27,12 @@ use crate::Tlc;
 /// `M` record that it wrote for that record type. See
 /// [`InvalidRecord::ExtensionLayoutMismatch`](crate::InvalidRecord::ExtensionLayoutMismatch).
 ///
+/// A [lenient layout](ExtensionRecord::new_lenient) can have gaps and declare a
+/// TLC twice. The builder fills the gaps with `?` and sets every extension with
+/// that TLC.
+///
+/// # Examples
+///
 /// ```
 /// # use std::sync::Arc;
 /// # use igcfile::{ExtensionRecord, Extensions, FixAccuracy, Tlc};
@@ -43,10 +49,6 @@ use crate::Tlc;
 /// assert!(builder.build().is_err());
 /// # Ok(()) }
 /// ```
-///
-/// A lenient layout can have gaps between its extensions. The builder fills
-/// the gaps with `?`. When the layout declares a TLC twice, the builder sets
-/// every extension with that TLC.
 #[derive(Debug, Clone)]
 pub struct ExtensionsBuilder {
     layout: Arc<ExtensionRecord>,
@@ -70,7 +72,7 @@ pub enum InvalidExtensionField {
     /// that the layout declares.
     #[error("the number of bytes differs from the declared width")]
     WidthMismatch,
-    /// The bytes hold a control byte, below 0x20, which would break the line.
+    /// The bytes hold a byte below 0x20, which no line can hold.
     #[error("the value holds a byte below 0x20")]
     ControlByte,
     /// A `LAD`, `LOD`, `TDS`, `DAG` or `DAP` value is neither all digits nor
@@ -107,14 +109,15 @@ impl Extensions {
 impl ExtensionsBuilder {
     /// Sets the extension with the TLC of `T` to a typed value.
     ///
-    /// The value type converts the value to bytes of the declared width.
+    /// The marker type converts the value to bytes of the declared width.
     ///
     /// # Errors
     ///
     /// - [`InvalidExtensionField::UndeclaredCode`] when the layout does not
     ///   declare the TLC of `T`.
-    /// - [`InvalidExtensionField::Value`] when the value does not fit the
-    ///   declared width.
+    /// - [`InvalidExtensionField::Value`] when `T` has no format for the
+    ///   declared width, or when the value is out of range for that width. See
+    ///   [`InvalidExtensionValue`].
     /// - [`InvalidExtensionField::ControlByte`] and
     ///   [`InvalidExtensionField::InvalidDigits`] when `T` writes bytes that
     ///   the extension cannot hold.
