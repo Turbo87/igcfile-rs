@@ -190,8 +190,9 @@ pub enum Violation {
     /// [`Policy::allow_blank_lines()`] allows it.
     #[error("the line is blank")]
     BlankLine,
-    /// The line holds a byte above 0x7D outside a name field, or a name field
-    /// that isn't valid UTF-8.
+    /// The line holds a byte above 0x7D or one of the reserved characters `!`,
+    /// `$`, `*`, `\` and `^` outside a name field, or a name field that isn't
+    /// valid UTF-8.
     ///
     /// [`Policy::allow_bytes_outside_charset()`] allows it and lists the name
     /// fields.
@@ -377,9 +378,9 @@ impl Reader {
         }
         let record_type = content[0];
         let rest = self.input.slice(range.start + 1..range.end);
-        if outside.high_bytes
-            && !policy.allow_bytes_outside_charset
-            && !has_high_bytes_only_in_name(record_type, &rest)
+        if !policy.allow_bytes_outside_charset
+            && (outside.high_bytes || has_reserved_bytes(content))
+            && !leaves_charset_only_in_name(record_type, &rest)
         {
             return Err(LineErrorKind::Policy(Violation::BytesOutsideCharset));
         }
@@ -538,12 +539,12 @@ impl OutsideCharset {
     }
 }
 
-/// Whether a line holds bytes above 0x7D only in its
+/// Whether a line holds bytes above 0x7D and reserved characters only in its
 /// [name field](Policy::allow_bytes_outside_charset), and that field is valid
 /// UTF-8.
 ///
 /// `rest` holds the bytes after the record letter.
-fn has_high_bytes_only_in_name(record_type: u8, rest: &Bytes) -> bool {
+fn leaves_charset_only_in_name(record_type: u8, rest: &Bytes) -> bool {
     let name = match record_type {
         b'C' => CRecord::name_field(rest),
         b'H' => HRecord::name_field(rest),
@@ -553,8 +554,19 @@ fn has_high_bytes_only_in_name(record_type: u8, rest: &Bytes) -> bool {
     name.is_some_and(|name| {
         // A name field reaches to the end of the line.
         let before_name = &rest[..rest.len() - name.as_bytes().len()];
-        before_name.iter().all(|&byte| byte <= 0x7d) && name.to_str().is_ok()
+        let before_name_in_charset =
+            before_name.iter().all(|&byte| byte <= 0x7d) && !has_reserved_bytes(before_name);
+        before_name_in_charset && name.to_str().is_ok()
     })
+}
+
+/// Whether `bytes` holds one of the characters `!`, `$`, `*`, `\` and `^`,
+/// which the specification reserves.
+///
+/// The strict policy runs this over every line, so it uses `memchr`.
+fn has_reserved_bytes(bytes: &[u8]) -> bool {
+    memchr::memchr3(b'!', b'$', b'*', bytes).is_some()
+        || memchr::memchr2(b'\\', b'^', bytes).is_some()
 }
 
 /// The index of the first byte outside 0x20 to 0x7D, or `None` if there is

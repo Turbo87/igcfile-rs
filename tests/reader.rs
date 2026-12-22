@@ -299,16 +299,18 @@ fn utf8_outside_name_fields_violates_strict() {
 }
 
 #[test]
-fn strict_reads_reserved_characters_outside_name_fields() {
+fn reserved_characters_outside_name_fields_violate_strict() {
     for reserved in ['!', '$', '*', '\\', '^'] {
         let lines = [
+            format!("AFLA{reserved}Y7"),
             format!("HFPLTPIL{reserved}T:Luka Žnidaršič"),
             format!("HFGIDGLIDERID:D{reserved}1994"),
             format!("LLXVSTART:Gsp:128kmh, Alt:9639ft{reserved}"),
             format!("GREJNGJERJKNJK{reserved}"),
         ];
         for line in lines {
-            let lines = read(format!("{line}\r\n").as_bytes(), Policy::strict());
+            assert_outside_charset(line.as_bytes());
+            let lines = read(format!("{line}\r\n").as_bytes(), Policy::lenient());
             assert!(lines[0].is_ok(), "{line}");
         }
     }
