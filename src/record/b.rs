@@ -157,7 +157,8 @@ impl BRecord {
     /// Without a `LAD` value in the [extensions](BRecord::extensions), or when
     /// its bytes are `?`, this returns [`BRecord::latitude`].
     pub fn lat(&self) -> f64 {
-        with_digits(self.latitude, self.extensions.get_digits(Tlc::LAD))
+        let digits = self.extensions.get_digits(Tlc::LAD);
+        with_digits(self.latitude, digits, THOUSANDTHS_PER_DEGREE)
     }
 
     /// Returns the longitude with the digits of a `LOD` extension.
@@ -170,7 +171,8 @@ impl BRecord {
     /// Without a `LOD` value in the [extensions](BRecord::extensions), or when
     /// its bytes are `?`, this returns [`BRecord::longitude`].
     pub fn lon(&self) -> f64 {
-        with_digits(self.longitude, self.extensions.get_digits(Tlc::LOD))
+        let digits = self.extensions.get_digits(Tlc::LOD);
+        with_digits(self.longitude, digits, THOUSANDTHS_PER_DEGREE)
     }
 
     /// Returns the time with the fraction of the second of a `TDS` extension.
@@ -299,7 +301,7 @@ pub struct BRecordParsePolicy {
 /// # }
 /// ```
 pub fn split_latitude<const N: usize>(degrees: f64) -> (f64, [u8; N]) {
-    split_coordinate(degrees)
+    split_digits(degrees, THOUSANDTHS_PER_DEGREE)
 }
 
 /// Splits a longitude into the longitude of a `B` record and the digits of a
@@ -315,27 +317,30 @@ pub fn split_latitude<const N: usize>(degrees: f64) -> (f64, [u8; N]) {
 ///
 /// `N` is at most 8. A larger `N` doesn't compile.
 pub fn split_longitude<const N: usize>(degrees: f64) -> (f64, [u8; N]) {
-    split_coordinate(degrees)
+    split_digits(degrees, THOUSANDTHS_PER_DEGREE)
 }
 
-/// Rounds `degrees` once to `N` digits after the thousandths of a minute and
-/// splits off these digits.
-fn split_coordinate<const N: usize>(degrees: f64) -> (f64, [u8; N]) {
+/// Splits a value into the part that a field of the basic data holds and the
+/// next `N` digits.
+///
+/// The field holds multiples of `1 / field_units`, such as thousandths of a
+/// minute for a value in degrees. The function rounds `value` once to `N`
+/// digits after them.
+fn split_digits<const N: usize>(value: f64, field_units: u32) -> (f64, [u8; N]) {
     const { assert!(N <= 8, "an `f64` carries no meaningful digits beyond 8") };
     let scale = 10u64.pow(N as u32);
-    let units_per_degree = f64::from(THOUSANDTHS_PER_DEGREE) * scale as f64;
-    let units = (degrees.abs() * units_per_degree).round();
+    let units_per_whole = f64::from(field_units) * scale as f64;
+    let units = (value.abs() * units_per_whole).round();
     // An `f64` holds every integer up to 2^53, so the digits of `units` are
     // exact. The comparison is false for NaN.
     let exact = units <= 2f64.powi(53);
     if !exact {
-        return (degrees, [b'0'; N]);
+        return (value, [b'0'; N]);
     }
     let units = units as u64;
     let digits = ascii_digits(units);
-    let thousandths = (units / scale) as f64;
-    let degrees_without_digits = thousandths / f64::from(THOUSANDTHS_PER_DEGREE);
-    (degrees_without_digits.copysign(degrees), digits)
+    let value_without_digits = (units / scale) as f64 / f64::from(field_units);
+    (value_without_digits.copysign(value), digits)
 }
 
 /// Returns the last `N` decimal digits of `number` as ASCII bytes, with leading
@@ -349,20 +354,19 @@ fn ascii_digits<const N: usize>(mut number: u64) -> [u8; N] {
     digits
 }
 
-/// Adds `digits` to `degrees` as more digits of the minutes after the
-/// thousandths, away from zero.
+/// Adds the digits that [`split_digits()`] splits off to `value`, away from
+/// zero.
 ///
 /// The `digits` are ASCII digits, as [`Extensions::get_digits()`] returns them.
-fn with_digits(degrees: f64, digits: Option<&[u8]>) -> f64 {
+fn with_digits(value: f64, digits: Option<&[u8]>, field_units: u32) -> f64 {
     let Some(digits) = digits else {
-        return degrees;
+        return value;
     };
     let fraction = digits.iter().rev();
     let fraction = fraction.fold(0.0, |fraction, &digit| {
         (fraction + f64::from(digit - b'0')) / 10.0
     });
-    let offset = fraction / f64::from(THOUSANDTHS_PER_DEGREE);
-    (degrees.abs() + offset).copysign(degrees)
+    (value.abs() + fraction / f64::from(field_units)).copysign(value)
 }
 
 /// Marks the bytes of the basic data that must be digits.
