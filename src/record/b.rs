@@ -105,6 +105,11 @@ pub struct BRecord {
     /// [`BRecord::lat()`] adds the digits of a `LAD` extension. A latitude of
     /// zero with the letter `S` is `-0.0`, so that it keeps its letter when
     /// the [`Writer`](crate::Writer) writes it.
+    ///
+    /// The writer rounds to a thousandth of a minute and doesn't adjust the
+    /// `LAD` digits, so a more precise value can read back as another
+    /// position. [`split_latitude()`] splits such a value into this field and
+    /// the `LAD` digits.
     pub latitude: f64,
     /// The longitude in degrees on WGS84, positive to the east and negative to
     /// the west.
@@ -113,6 +118,11 @@ pub struct BRecord {
     /// [`BRecord::lon()`] adds the digits of a `LOD` extension. A longitude of
     /// zero with the letter `W` is `-0.0`, so that it keeps its letter when
     /// the [`Writer`](crate::Writer) writes it.
+    ///
+    /// The writer rounds to a thousandth of a minute and doesn't adjust the
+    /// `LOD` digits, so a more precise value can read back as another
+    /// position. [`split_longitude()`] splits such a value into this field and
+    /// the `LOD` digits.
     pub longitude: f64,
     /// The fix validity: `true` for a 3D fix (`A`), `false` for a 2D fix or no
     /// GNSS data (`V`).
@@ -136,7 +146,8 @@ pub struct BRecord {
     /// An altitude of `-0000` is `-0.0`, so that it keeps its sign for the
     /// decimals and when the [`Writer`](crate::Writer) writes it. The writer
     /// rounds to whole metres and rejects a value outside this range with
-    /// [`InvalidRecord::Altitude`].
+    /// [`InvalidRecord::Altitude`]. [`split_altitude()`] splits a more precise
+    /// altitude into this field and the `DAP` digits.
     pub pressure_altitude: f32,
     /// The GNSS altitude in metres, from the satellite receiver.
     ///
@@ -149,6 +160,8 @@ pub struct BRecord {
     /// [`BRecord::gnss_altitude()`] adds the decimals of a `DAG` extension. The
     /// range, the sign of `-0000` and the rounding are the same as for the
     /// [pressure altitude](field@BRecord::pressure_altitude).
+    /// [`split_altitude()`] splits a more precise altitude into this field and
+    /// the `DAG` digits.
     pub gnss_altitude: f32,
     /// The extensions after the basic data, in the extension layout of the
     /// last `I` record ([`Record::I`](crate::Record::I)) or `X` record
