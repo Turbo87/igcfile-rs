@@ -9,7 +9,7 @@ use igcfile::{
 /// Extensions in a back-to-back layout of `entries`.
 ///
 /// The length of `bytes` may differ from the layout.
-fn extensions_of(entries: &[(Tlc, u8)], bytes: &[u8]) -> Extensions {
+fn extensions_of(entries: &[(Tlc, u16)], bytes: &[u8]) -> Extensions {
     let layout = ExtensionRecord::contiguous(entries.iter().copied()).unwrap();
     Extensions::new_lenient(Arc::new(layout), bytes.to_vec()).unwrap()
 }
