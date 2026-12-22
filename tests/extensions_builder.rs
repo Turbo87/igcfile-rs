@@ -1,8 +1,9 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use igcfile::{
-    ExtensionEntry, ExtensionRecord, Extensions, FixAccuracy, GroundSpeed, InvalidExtensionField,
-    InvalidExtensionValue, MissingExtensionValue, Tlc,
+    ExtensionEntry, ExtensionRecord, ExtensionValue, Extensions, FixAccuracy, GroundSpeed,
+    InvalidExtensionField, InvalidExtensionValue, MissingExtensionValue, Tlc,
 };
 
 /// A back-to-back layout of `entries`.
@@ -40,11 +41,38 @@ fn builds_extensions_from_values_bytes_and_unavailable_fields() {
 #[test]
 fn build_fails_until_every_field_is_set() {
     let mut builder = Extensions::builder(layout(&[(Tlc::FXA, 3), (Tlc::ENL, 3)]));
+    let missing = |code| Err(MissingExtensionValue { code });
+    assert_eq!(builder.build(), missing(Tlc::FXA));
     builder.set_bytes(Tlc::ENL, b"123").unwrap();
-    let missing = MissingExtensionValue { code: Tlc::FXA };
-    assert_eq!(builder.build(), Err(missing));
+    assert_eq!(builder.build(), missing(Tlc::FXA));
     builder.set_unavailable(Tlc::FXA).unwrap();
     assert_eq!(builder.build().unwrap().as_bytes(), b"???123");
+    builder.set_unavailable(Tlc::FXA).unwrap();
+    assert_eq!(builder.build(), missing(Tlc::ENL));
+}
+
+#[test]
+fn a_set_that_panics_leaves_the_code_unset() {
+    struct Panicking;
+    impl ExtensionValue for Panicking {
+        const CODE: Tlc = Tlc::FXA;
+        type Value = ();
+        fn decode(_: &[u8]) -> Option<()> {
+            None
+        }
+        fn encode(_: (), field: &mut [u8]) -> Result<(), InvalidExtensionValue> {
+            field.fill(0);
+            panic!("encode");
+        }
+    }
+
+    let mut builder = Extensions::builder(layout(&[(Tlc::FXA, 3)]));
+    builder.set_bytes(Tlc::FXA, b"012").unwrap();
+    let set = AssertUnwindSafe(|| builder.set::<Panicking>(()));
+    let panic = catch_unwind(set).unwrap_err();
+    assert_eq!(panic.downcast_ref(), Some(&"encode"));
+    let missing = MissingExtensionValue { code: Tlc::FXA };
+    assert_eq!(builder.build(), Err(missing));
 }
 
 #[test]
