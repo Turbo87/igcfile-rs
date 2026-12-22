@@ -54,7 +54,8 @@ fn signed_values_take_a_leading_minus() {
     assert_eq!(TotalEnergyVario::decode(b"-013"), Some(-1.3));
     assert_eq!(VerticalAcceleration::decode(b"-050"), Some(-0.5));
     assert_eq!(OutsideAirTemperature::decode(b"-125"), Some(-12.5));
-    // Unsigned values and a minus in another place decode to `None`.
+    // A minus in an unsigned value or after the first byte decodes to `None`,
+    // and so does a minus without digits.
     assert_eq!(GroundSpeed::decode(b"-1234"), None);
     assert_eq!(FixAccuracy::decode(b"-12"), None);
     assert_eq!(OutsideAirTemperature::decode(b"012-"), None);
