@@ -2,7 +2,7 @@
 //! subfolders, and prints the line errors and a summary.
 //!
 //! The summary counts the line errors by record type and kind. A line that
-//! starts with a byte other than a record letter from `A` to `N` counts as
+//! starts with a byte other than a record letter, `A` to `N` or `X`, counts as
 //! `other`, and a blank line counts as `blank`. The example reads the files
 //! with `Policy::lenient()`, or with `Policy::strict()` when the arguments
 //! include `--strict`.
@@ -65,7 +65,7 @@ fn main() -> ExitCode {
             let Err(error) = line else { continue };
             has_errors = true;
             let record_type = match error.record_type {
-                Some(letter @ b'A'..=b'N') => char::from(letter).to_string(),
+                Some(letter @ (b'A'..=b'N' | b'X')) => char::from(letter).to_string(),
                 Some(_) => "other".into(),
                 None => "blank".into(),
             };

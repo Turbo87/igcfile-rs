@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 
+use super::b::FIRST_EXTENSION_BYTE;
 use super::number;
 use crate::{InvalidRecord, LineErrorKind, Tlc, Violation, WriteError};
 
@@ -29,42 +30,47 @@ const MAX_ENTRIES: usize = 99;
 /// Bytes count from 1 at the record letter.
 pub(crate) const FIRST_EXTENSION_BYTE_AFTER_TIME: u16 = 8;
 
-/// The last byte position that the reader and the writer support in an `I`, `J`
-/// or `M` record.
+/// The last byte position that the reader and the writer support in an `I`,
+/// `X`, `J` or `M` record.
 ///
-/// The specification gives a position 2 digits, but LXNAV flight recorders
-/// write 3 digits above 99.
+/// The specification gives a position 3 digits in an `X` record and 2 digits in
+/// the other records, but LXNAV flight recorders write 3 digits above 99 there
+/// too.
 const MAX_BYTE_POSITION: usize = 999;
 
 /// An extension layout: the [TLC](Tlc), position and width of each extension
 /// of a record type.
 ///
-/// Three records hold an extension layout. Each one applies to the records of
+/// Four records hold an extension layout. Each one applies to the records of
 /// one type that follow it in the file:
 ///
 /// | Record                                | Layout for                      |
 /// | ------------------------------------- | ------------------------------- |
 /// | [`I`](crate::Record::I)               | [`B` records](crate::BRecord)   |
+/// | [`X`](crate::Record::X)               | [`B` records](crate::BRecord)   |
 /// | [`J`](crate::Record::J)               | [`K` records](crate::KRecord)   |
 /// | [`M`](crate::Record::M)               | [`N` records](crate::NRecord)   |
 ///
-/// Until the first `I`, `J` or `M` record that sets it, a layout is empty.
+/// Until the first of these records that sets it, a layout is empty.
 /// While it is empty, any bytes after the [basic data](crate::BRecord) of a
 /// `B` record, or after the time of a `K` or `N` record, are an
 /// [extension length mismatch](crate::Violation::ExtensionLengthMismatch). See
 /// [`Policy::allow_extension_length_mismatch()`](crate::Policy::allow_extension_length_mismatch).
 ///
 /// A file has one `I` record, after the `H` records and before the first `B`
-/// record. The `J` record follows it. IGC-approved flight recorders must
-/// declare the TLCs `FXA`, `SIU`, `ENL` and `MOP` in the `I` record.
+/// record. One `X` record can follow it directly and adds more extensions to
+/// the layout of the `B` records. The `J` record comes after them. IGC-approved
+/// flight recorders must declare the TLCs `FXA`, `SIU`, `ENL` and `MOP` in the
+/// `I` record.
 ///
 /// # Format in the file
 ///
-/// The record holds a 2-digit count of extensions. Then it holds 7 bytes for
-/// each extension: the start byte (2 digits), the end byte (2 digits) and the
-/// [TLC](Tlc). The byte positions count from 1 at the record letter, and the
-/// end byte is part of the extension. For example, this `I` record declares
-/// `FXA` in bytes 36 to 38 and `ENL` in bytes 39 to 41 of each `B` record:
+/// An `I`, `J` or `M` record holds a 2-digit count of extensions. Then it holds
+/// 7 bytes for each extension: the start byte (2 digits), the end byte (2
+/// digits) and the [TLC](Tlc). The byte positions count from 1 at the record
+/// letter, and the end byte is part of the extension. For example, this `I`
+/// record declares `FXA` in bytes 36 to 38 and `ENL` in bytes 39 to 41 of each
+/// `B` record:
 ///
 /// ```text
 /// I023638FXA3941ENL
@@ -74,13 +80,26 @@ const MAX_BYTE_POSITION: usize = 999;
 /// the fix. The extensions of a `K` or `N` record start at byte 8, after the
 /// time.
 ///
+/// An `X` record has the same format, but the count and the byte positions
+/// always have 3 digits. It is for extensions that end after byte 99. For
+/// example, this `X` record declares `MOT` in bytes 99 to 101 of each `B`
+/// record:
+///
+/// ```text
+/// X001099101MOT
+/// ```
+///
+/// The line holds only the extensions that the `I` record doesn't declare. The
+/// layout in [`Record::X`](crate::Record::X) holds the extensions of the `I`
+/// record, followed by the extensions of the `X` record.
+///
 /// # Positions in this type
 ///
 /// This type does not store the byte positions of the file. Each
 /// [`ExtensionEntry`] has an offset that counts from 0 at the first extension
-/// byte, and a width. So the same layout fits `I`, `J` and `M` records. In
-/// the example above, `FXA` has offset 0 and width 3, and `ENL` has offset 3
-/// and width 3.
+/// byte, and a width. So the same layout fits all four records. In the example
+/// of the `I` record above, `FXA` has offset 0 and width 3, and `ENL` has
+/// offset 3 and width 3.
 ///
 /// # Rules
 ///
@@ -90,13 +109,13 @@ const MAX_BYTE_POSITION: usize = 999;
 /// [`ExtensionRecord::new_lenient()`] and the
 /// [`Policy`](crate::Policy) of a [`Reader`](crate::Reader) can accept them.
 ///
-/// A byte position above 99 has 3 digits in the file. The
-/// [`Writer`](crate::Writer) writes it like that, and the reader accepts it
-/// only when
+/// Some flight recorders write an `I`, `J` or `M` record with byte positions
+/// above 99, which then have 3 digits. The [`Writer`](crate::Writer) writes
+/// them like that, and the reader accepts them only when
 /// [`Policy::allow_three_digit_byte_positions()`](crate::Policy::allow_three_digit_byte_positions)
 /// allows it. The writer rejects a layout with a byte position above 999. It
-/// also rejects a layout with more than 99 extensions, because the count has 2
-/// digits.
+/// also rejects an `I`, `J` or `M` record with more than 99 extensions, because
+/// the count has 2 digits.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct ExtensionRecord {
     /// The entries in ascending order of offset, with no overlap.
@@ -167,7 +186,7 @@ pub enum InvalidExtensionRecord {
 /// add data to each [fix](crate::BRecord), such as the [`FixAccuracy`] or the
 /// [`EngineNoiseLevel`]. `K` and `N` records hold only extensions after their
 /// time. Each extension has a [TLC](Tlc) and a fixed number of bytes. The
-/// [extension layout](ExtensionRecord) of the last `I`, `J` or `M` record
+/// [extension layout](ExtensionRecord) of the last `I`, `X`, `J` or `M` record
 /// gives the TLC and the position of each extension.
 ///
 /// Read a typed value with [`Extensions::get()`] and a value type, such as
@@ -233,7 +252,7 @@ pub enum InvalidExtensions {
 const DIGIT_CODES: [Tlc; 3] = [Tlc::LAD, Tlc::LOD, Tlc::TDS];
 
 /// The settings of a [`Policy`](crate::Policy) that
-/// [`ExtensionRecord::parse()`] uses.
+/// [`ExtensionRecord::parse()`] and [`ExtensionRecord::parse_x_record()`] use.
 #[derive(Debug, Clone, Copy)]
 pub struct ExtensionRecordParsePolicy {
     /// The value of [`Policy::allow_extension_gaps()`][setting].
@@ -367,6 +386,18 @@ impl ExtensionRecord {
         Ok(record)
     }
 
+    /// Parses an `X` record from the bytes after the record letter, and returns
+    /// the layout of the last `I` record with the entries of the `X` record
+    /// added.
+    pub(crate) fn parse_x_record(
+        bytes: &[u8],
+        i_layout: &ExtensionRecord,
+        policy: ExtensionRecordParsePolicy,
+    ) -> Result<Self, LineErrorKind> {
+        let entries = parse_x_entries(bytes.trim_ascii_end(), i_layout.entries.clone());
+        ExtensionRecord::from_parsed(entries.ok_or(LineErrorKind::Malformed)?, policy)
+    }
+
     /// Creates the layout of a parsed record, with the gaps and duplicate TLCs
     /// that the policy allows.
     fn from_parsed(
@@ -403,6 +434,22 @@ impl ExtensionRecord {
             return Err(InvalidRecord::ExtensionCount.into());
         }
         write_entries(out, letter, &self.entries, first_byte, 2)
+    }
+
+    /// Writes an `X` record with the entries that follow the entries of
+    /// `i_layout`, the layout of the last `I` record, without a line ending.
+    ///
+    /// Returns [`InvalidRecord::XRecordLayout`] when the layout does not start
+    /// with the entries of `i_layout`, and [`InvalidRecord::BytePosition`] for
+    /// a position above 999, before it writes anything.
+    pub(crate) fn write_x_record(
+        &self,
+        out: &mut impl io::Write,
+        i_layout: &ExtensionRecord,
+    ) -> Result<(), WriteError> {
+        let entries = self.entries.strip_prefix(&i_layout.entries[..]);
+        let entries = entries.ok_or(InvalidRecord::XRecordLayout)?;
+        write_entries(out, b'X', entries, FIRST_EXTENSION_BYTE, 3)
     }
 }
 
@@ -622,6 +669,17 @@ fn parse_entries(bytes: &[u8], first_byte: u16) -> Option<Vec<ExtensionEntry>> {
     });
     let above_99 = positions.filter(|&position| position > 99).count();
     (above_99 == three_digits).then_some(entries)
+}
+
+/// Parses the count and the ranges of an `X` record, and adds them to the
+/// `entries` of the last `I` record.
+///
+/// Returns `None` for the same ranges as [`parse_ranges()`]. The count and the
+/// byte positions always have 3 digits.
+fn parse_x_entries(bytes: &[u8], entries: Vec<ExtensionEntry>) -> Option<Vec<ExtensionEntry>> {
+    let (count, ranges) = split_number(bytes, 3)?;
+    let digit_counts = iter::repeat_n(3, 2 * usize::from(count));
+    parse_ranges(ranges, digit_counts, FIRST_EXTENSION_BYTE, entries)
 }
 
 /// Parses ranges into entries and adds them to `entries`.

@@ -23,8 +23,8 @@ use crate::Tlc;
 ///   bytes, which mean that the data is not available.
 ///
 /// The [`Writer`](crate::Writer) rejects a `B`, `K` or `N` record whose
-/// [extension layout](ExtensionRecord) differs from the last `I`, `J` or `M`
-/// record that it wrote for that record type. See
+/// [extension layout](ExtensionRecord) differs from the last `I`, `X`, `J` or
+/// `M` record that it wrote for that record type. See
 /// [`InvalidRecord::ExtensionLayoutMismatch`](crate::InvalidRecord::ExtensionLayoutMismatch).
 ///
 /// ```

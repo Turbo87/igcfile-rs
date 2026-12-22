@@ -41,7 +41,8 @@ pub use n::NRecord;
 ///
 /// An IGC file is the flight log that a flight recorder (FR) writes. Appendix A
 /// of the FAI *Technical Specification for IGC-approved GNSS Flight Recorders*
-/// defines the format. This crate follows the edition with amendment list AL10.
+/// defines the format. This crate follows the edition with amendment list AL10,
+/// and adds the `X` record of the 3rd edition (V3.0).
 ///
 /// The file is text with one record on each line. The first byte of a line is
 /// the record letter, which gives the record type. The bytes after the record
@@ -50,11 +51,11 @@ pub use n::NRecord;
 /// type.
 ///
 /// The [`A` record](ARecord) is on the first line. [`H` records](HRecord) and
-/// the [extension layouts](ExtensionRecord) of the `I`, `J` and `M` records
-/// come next. After them, the flight is a sequence of [fixes](BRecord), with
-/// other records between them. The [`Reader`](crate::Reader) returns a
+/// the [extension layouts](ExtensionRecord) of the `I`, `X`, `J` and `M`
+/// records come next. After them, the flight is a sequence of [fixes](BRecord),
+/// with other records between them. The [`Reader`](crate::Reader) returns a
 /// [`Violation::HeadersAfterFirstFix`](crate::Violation::HeadersAfterFirstFix)
-/// for an `A`, `H`, `I`, `J` or `M` record after the first fix, unless the
+/// for an `A`, `H`, `I`, `X`, `J` or `M` record after the first fix, unless the
 /// [`Policy`](crate::Policy) allows it.
 ///
 /// Read records with [`Reader`](crate::Reader) and write them with
@@ -81,10 +82,11 @@ pub enum Record {
     /// flight recorder.
     H(HRecord),
     /// Additions to the fix (`B`) record: the extension layout of the `B`
-    /// records that follow.
+    /// records that follow. An `X` record after it adds more extensions.
     ///
     /// The [`Extensions`] of each `B` record that follows hold a clone of this
-    /// [`Arc`], so all of them share one layout.
+    /// [`Arc`], so all of them share one layout. After an
+    /// [`X` record](Record::X), they hold the [`Arc`] of that record instead.
     I(Arc<ExtensionRecord>),
     /// Additions to the `K` record: the extension layout of the `K` records
     /// that follow.
@@ -101,6 +103,19 @@ pub enum Record {
     /// Data not signed by the security signature: the time and the extensions
     /// that the last `M` record declares.
     N(NRecord),
+    /// Additions to the fix (`B`) record (extended): the extension layout of
+    /// the `B` records that follow, when the 2-digit byte positions of an `I`
+    /// record aren't enough.
+    ///
+    /// The 3rd edition of the specification (V3.0) added this record. Its line
+    /// declares only the extensions that the `I` record before it doesn't
+    /// declare. This variant holds the extensions of both records, so it is the
+    /// complete layout. As for [`Record::I`], the [`Extensions`] of each `B`
+    /// record that follows hold a clone of this [`Arc`].
+    ///
+    /// The [`Writer`](crate::Writer) writes only the extensions that the last
+    /// `I` record doesn't declare.
+    X(Arc<ExtensionRecord>),
 }
 
 /// Returns the decimal number that the ASCII digits in `digits` spell.

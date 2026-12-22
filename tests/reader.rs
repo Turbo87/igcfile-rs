@@ -1265,21 +1265,22 @@ const EXAMPLE_FIX: &str = "B1109184427040N00543597EA0060000754\
 fn reads_the_x_record_of_the_specification_example() {
     let input = format!("{EXAMPLE_I_RECORD}\r\n{EXAMPLE_X_RECORD}\r\n{EXAMPLE_FIX}001002003\r\n");
     let input = dated(&input);
-    let lines = read(input.as_bytes(), Policy::strict());
-    assert_eq!(lines[2], malformed(3, b'X'));
-    let mismatch = violation(4, Some(b'B'), Violation::ExtensionLengthMismatch);
-    assert_eq!(lines[3], mismatch);
+    for policy in [Policy::strict(), Policy::lenient()] {
+        let records = Reader::new(input.clone(), policy).map(|line| line.unwrap().record);
+        let records: Vec<_> = records.collect();
+        let [_, Record::I(i_layout), Record::X(layout), Record::B(fix)] = &records[..] else {
+            panic!("{records:?}");
+        };
+        let (i_entries, x_entries) = layout.entries().split_at(17);
+        assert_eq!(i_entries, i_layout.entries());
+        let codes = [b"MOT", b"COT", b"LE1"].map(|code| Tlc::new(*code));
+        assert!(x_entries.iter().map(|entry| entry.code).eq(codes));
 
-    let lines = read(input.as_bytes(), Policy::lenient());
-    assert_eq!(lines[2], malformed(3, b'X'));
-    let Ok(Line {
-        record: Record::B(fix),
-        ..
-    }) = &lines[3]
-    else {
-        panic!("{:?}", lines[3]);
-    };
-    assert_eq!(fix.extensions.iter().count(), 0);
+        assert!(Arc::ptr_eq(fix.extensions.layout(), layout));
+        let values = codes.map(|code| fix.extensions.get_bytes(code).unwrap());
+        assert_eq!(values, [b"001", b"002", b"003"]);
+        assert_eq!(fix.extensions.get_bytes(Tlc::FXA), Some(&b"018"[..]));
+    }
 }
 
 #[test]
@@ -1292,9 +1293,219 @@ fn reads_a_file_of_the_3rd_edition_with_an_x_record() {
          B1109184427040N00543597EA0060000754{xyz}001002003\r\n"
     );
     let lines = read(input.as_bytes(), Policy::strict());
-    assert!(lines[..5].iter().all(Result::is_ok));
-    let mismatch = violation(7, Some(b'B'), Violation::ExtensionLengthMismatch);
-    assert_eq!(lines[5..], [malformed(6, b'X'), mismatch]);
+    let Ok(Line {
+        record: Record::B(fix),
+        ..
+    }) = &lines[6]
+    else {
+        panic!("{lines:?}");
+    };
+    let values: Vec<_> = fix.extensions.iter().map(|(_, value)| value).collect();
+    assert_eq!(values, [xyz.as_bytes(), b"001", b"002", b"003"]);
+}
+
+fn x_line(number: usize, entries: &[(Tlc, u16, u16)]) -> Item {
+    let Ok(Line {
+        record: Record::I(layout),
+        ..
+    }) = i_line(number, entries)
+    else {
+        unreachable!()
+    };
+    untimed_line(number, Record::X(layout))
+}
+
+#[test]
+fn reads_x_records_as_additions_to_the_i_record() {
+    // Byte positions below 100 have leading zeros, and trailing spaces don't
+    // count.
+    let input = b"I013638FXA\r\nX002039041ENL042046TAS  \r\nI013638FXA\r\nX000\r\n";
+    let entries = [(Tlc::FXA, 0, 3), (Tlc::ENL, 3, 3), (Tlc::TAS, 6, 5)];
+    let expected = [
+        i_line(1, &entries[..1]),
+        x_line(2, &entries),
+        i_line(3, &entries[..1]),
+        x_line(4, &entries[..1]),
+    ];
+    assert_eq!(read(input, Policy::strict()), expected);
+    assert_eq!(read(input, Policy::lenient()), expected);
+}
+
+#[test]
+fn x_records_can_have_byte_positions_up_to_999() {
+    let input = b"I013638FXA\r\nX002039998ABC999999DEF\r\nI013638FXA\r\nX0010391000ABC\r\n";
+    let (abc, def) = (Tlc::new(*b"ABC"), Tlc::new(*b"DEF"));
+    let entries = [(Tlc::FXA, 0, 3), (abc, 3, 960), (def, 963, 1)];
+    let lines = read(input, Policy::strict());
+    assert_eq!(lines[1], x_line(2, &entries));
+    assert_eq!(lines[3], malformed(4, b'X'));
+}
+
+#[test]
+fn x_records_can_follow_i_records_with_3_digit_byte_positions() {
+    let input = b"I0136100ABC\r\nX001101103DEF\r\n";
+    let entries = [(Tlc::new(*b"ABC"), 0, 65), (Tlc::new(*b"DEF"), 65, 3)];
+    let expected = [i_line(1, &entries[..1]), x_line(2, &entries)];
+    assert_eq!(read(input, Policy::lenient()), expected);
+}
+
+#[test]
+fn malformed_x_records_are_malformed_in_both_presets() {
+    let lines = [
+        "X",
+        "X00",
+        "X01",
+        "X0A1039041ENL",
+        "X001039041EN",
+        "X001039041enl",
+        "X001039 41ENL",
+        // The count doesn't fit the ranges.
+        "X000039041ENL",
+        "X002039041ENL",
+        "X002039041ENL042044TASX",
+        // Positions of 2 digits.
+        "X0013941ENL",
+        "X013941ENL",
+        // Ranges that don't ascend.
+        "X001041039ENL",
+        "X002042044TAS039041ENL",
+        "X002039041ENL041043TAS",
+        // Overlaps with the basic data and with the `I` record.
+        "X001035041ENL",
+        "X001036038ENL",
+        "X001038040ENL",
+    ];
+    for line in lines {
+        let input = format!("I013638FXA\r\n{line}\r\n");
+        for policy in [Policy::strict(), Policy::lenient()] {
+            let lines = read(input.as_bytes(), policy);
+            assert_eq!(lines[1], malformed(2, b'X'), "{line}");
+        }
+    }
+}
+
+#[test]
+fn x_records_break_the_same_settings_as_i_records() {
+    // The `X` records have a gap after the `I` record, a gap between their own
+    // extensions, a TLC of the `I` record, and a TLC twice.
+    let x_records = [
+        "X001040042ENL",
+        "X002039041ENL043045TAS",
+        "X001039041FXA",
+        "X002039041ENL042044ENL",
+    ];
+    let gaps = Violation::ExtensionGaps;
+    let duplicates = Violation::DuplicateExtensionCodes;
+    let violations = [gaps, gaps, duplicates, duplicates];
+    let fxa = (Tlc::FXA, 0, 3);
+    let entries = [
+        &[fxa, (Tlc::ENL, 4, 3)][..],
+        &[fxa, (Tlc::ENL, 3, 3), (Tlc::TAS, 7, 3)],
+        &[fxa, (Tlc::FXA, 3, 3)],
+        &[fxa, (Tlc::ENL, 3, 3), (Tlc::ENL, 6, 3)],
+    ];
+    for ((x_record, kind), entries) in x_records.into_iter().zip(violations).zip(entries) {
+        let input = format!("I013638FXA\r\n{x_record}\r\n");
+        let lines = read(input.as_bytes(), Policy::strict());
+        assert_eq!(lines[1], violation(2, Some(b'X'), kind), "{x_record}");
+        let setting = if kind == gaps {
+            Policy::strict().allow_extension_gaps(true)
+        } else {
+            Policy::strict().allow_duplicate_extension_codes(true)
+        };
+        for policy in [setting, Policy::lenient()] {
+            let lines = read(input.as_bytes(), policy);
+            assert_eq!(lines[1], x_line(2, entries), "{x_record}");
+        }
+    }
+}
+
+#[test]
+fn misplaced_x_records_violate_strict() {
+    let inputs = [
+        // No `I` record.
+        (1, "X001036038ENL\r\n"),
+        // Another record between the `I` and the `X` record.
+        (3, "I013638FXA\r\nJ00\r\nX001039041ENL\r\n"),
+        // A second `X` record.
+        (3, "I013638FXA\r\nX001039041ENL\r\nX001039041TAS\r\n"),
+    ];
+    for (number, input) in inputs {
+        let lines = read(input.as_bytes(), Policy::strict());
+        let misplaced = violation(number, Some(b'X'), Violation::MisplacedXRecord);
+        assert_eq!(lines.last(), Some(&misplaced), "{input}");
+        let policy = Policy::strict().allow_misplaced_x_record(true);
+        let lines = read(input.as_bytes(), policy);
+        assert!(lines.iter().all(Result::is_ok), "{input}");
+    }
+}
+
+#[test]
+fn x_records_without_an_i_record_hold_only_their_own_extensions() {
+    // The bytes before the first extension are a gap.
+    let input = dated(&format!("X001039041ENL\r\n{FIX}012345\r\n"));
+    let lines = read(input.as_bytes(), Policy::lenient());
+    assert_eq!(lines[1], x_line(2, &[(Tlc::ENL, 3, 3)]));
+    let Ok(Line {
+        record: Record::B(fix),
+        ..
+    }) = &lines[2]
+    else {
+        panic!("{lines:?}");
+    };
+    assert_eq!(fix.extensions.get_bytes(Tlc::ENL), Some(&b"345"[..]));
+    let policy = Policy::strict().allow_misplaced_x_record(true);
+    let gap = violation(2, Some(b'X'), Violation::ExtensionGaps);
+    assert_eq!(read(input.as_bytes(), policy)[1], gap);
+}
+
+#[test]
+fn a_second_x_record_replaces_the_first() {
+    let input =
+        format!("I013638FXA\r\nX001039041ENL\r\n{FIX}012345\r\nX001039040SIU\r\n{FIX}01234\r\n");
+    let lines = read(dated(&input).as_bytes(), Policy::lenient());
+    let first = layout(&[(Tlc::FXA, 3), (Tlc::ENL, 3)]);
+    let second = layout(&[(Tlc::FXA, 3), (Tlc::SIU, 2)]);
+    let extensions = Extensions::new(first, &b"012345"[..]).unwrap();
+    assert_eq!(lines[3], extended_b_line(4, extensions));
+    let extensions = Extensions::new(second, &b"01234"[..]).unwrap();
+    assert_eq!(lines[5], extended_b_line(6, extensions));
+}
+
+#[test]
+fn a_new_i_record_drops_the_extensions_of_the_x_record() {
+    let input = format!(
+        "I013638FXA\r\nX001039041ENL\r\n{FIX}012345\r\n\
+         I013637SIU\r\n{FIX}01\r\nI013637SIU\r\nX001038040ENL\r\n{FIX}01234\r\n"
+    );
+    let policy = Policy::strict().allow_headers_after_first_fix(true);
+    let lines = read(dated(&input).as_bytes(), policy);
+    let without_x = Extensions::new(layout(&[(Tlc::SIU, 2)]), &b"01"[..]).unwrap();
+    assert_eq!(lines[5], extended_b_line(6, without_x));
+    let with_x = layout(&[(Tlc::SIU, 2), (Tlc::ENL, 3)]);
+    let with_x = Extensions::new(with_x, &b"01234"[..]).unwrap();
+    assert_eq!(lines[8], extended_b_line(9, with_x));
+}
+
+#[test]
+fn x_records_with_errors_leave_the_previous_layout_active() {
+    let input = format!("I013638FXA\r\nX001040042ENL\r\n{FIX}012\r\n");
+    let lines = read(dated(&input).as_bytes(), Policy::strict());
+    let extensions = Extensions::new(layout(&[(Tlc::FXA, 3)]), &b"012"[..]).unwrap();
+    assert_eq!(lines[3], extended_b_line(4, extensions));
+}
+
+#[test]
+fn lines_with_errors_and_blank_lines_dont_separate_an_x_record_from_the_i_record() {
+    let policy = Policy::strict().allow_blank_lines(true);
+    // The reader rejects the `E` record because no `DTE` header comes before it.
+    let input = b"I013638FXA\r\nZ\r\nE110135PEV\r\nX001040042ENL\r\n\r\nX001039041ENL\r\n";
+    let expected = x_line(6, &[(Tlc::FXA, 0, 3), (Tlc::ENL, 3, 3)]);
+    assert_eq!(read(input, policy).last(), Some(&expected));
+    // An `I` record with an error doesn't count as an `I` record.
+    let input = b"I01\r\nX001036038ENL\r\n";
+    let misplaced = violation(2, Some(b'X'), Violation::MisplacedXRecord);
+    assert_eq!(read(input, policy)[1], misplaced);
 }
 
 fn k_line(number: usize, extensions: Extensions) -> Item {

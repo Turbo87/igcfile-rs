@@ -21,7 +21,7 @@ const BASIC_DATA_LENGTH: usize = 34;
 /// The byte of a `B` record line where the extensions start, counted from 1 at
 /// the record letter.
 ///
-/// The byte positions of an `I` record use this count.
+/// The byte positions of an `I` or `X` record use this count.
 pub(crate) const FIRST_EXTENSION_BYTE: u16 = 36;
 
 /// The lowest altitude in metres that a 5-byte altitude field holds.
@@ -139,7 +139,8 @@ pub struct BRecord {
     /// field can't hold it.
     pub gnss_altitude: i16,
     /// The extensions after the basic data, in the extension layout of the
-    /// last `I` record ([`Record::I`](crate::Record::I)).
+    /// last `I` record ([`Record::I`](crate::Record::I)) or `X` record
+    /// ([`Record::X`](crate::Record::X)).
     pub extensions: Extensions,
 }
 

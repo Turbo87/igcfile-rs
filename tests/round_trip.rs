@@ -9,6 +9,7 @@ use igcfile::{
     split_latitude, split_longitude,
 };
 use proptest::prelude::*;
+use proptest::sample::Index;
 
 fn tlc() -> impl Strategy<Value = Tlc> {
     "[A-Z0-9]{3}".prop_map(|code| Tlc::try_from(code.as_bytes()).unwrap())
@@ -256,15 +257,26 @@ fn extensions(layout: Arc<ExtensionRecord>) -> impl Strategy<Value = Extensions>
     })
 }
 
-/// An `I` record and fixes whose extensions it declares.
+/// An `I` record, in some cases an `X` record, and fixes whose extensions they
+/// declare.
 fn extended_fixes() -> impl Strategy<Value = Vec<Record>> {
-    layout().prop_flat_map(|layout| {
+    let i_entries = proptest::option::of(any::<Index>());
+    (layout(), i_entries).prop_flat_map(|(layout, i_entries)| {
         let fixes = proptest::collection::vec((fix(), extensions(layout.clone())), 1..3);
         fixes.prop_map(move |fixes| {
-            let fixes = fixes
-                .into_iter()
-                .map(|(fix, extensions)| Record::B(BRecord { extensions, ..fix }));
-            iter::once(Record::I(layout.clone())).chain(fixes).collect()
+            let mut records = match i_entries {
+                // The `I` record declares the entries before the index.
+                Some(index) => {
+                    let count = index.index(layout.entries().len() + 1);
+                    let entries = layout.entries()[..count].iter().copied();
+                    let i_layout = ExtensionRecord::new_lenient(entries).unwrap();
+                    vec![Record::I(Arc::new(i_layout)), Record::X(layout.clone())]
+                }
+                None => vec![Record::I(layout.clone())],
+            };
+            let fixes = fixes.into_iter();
+            records.extend(fixes.map(|(fix, extensions)| Record::B(BRecord { extensions, ..fix })));
+            records
         })
     })
 }
@@ -343,6 +355,7 @@ fn record() -> impl Strategy<Value = Record> {
         i_record,
         layout().prop_map(Record::J),
         layout().prop_map(Record::M),
+        layout().prop_map(Record::X),
         l_record()
     ]
 }

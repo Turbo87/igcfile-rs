@@ -9,7 +9,7 @@ position fixes of a flight and are used for competitions and badge claims.
 The file format is defined in the
 [IGC Specification](https://www.fai.org/sites/default/files/2026-12/IGC%20Specification%20V3.0%20-%202026-12-01.pdf)
 for IGC-approved flight recorders. The crate follows amendment list AL10 of
-January 2026.
+January 2026, and adds the `X` record of the 3rd edition (V3.0).
 
 ## Features
 
@@ -84,8 +84,8 @@ assert_eq!(writer.into_inner(), b"AXXXABC\r\nHFDTEDATE:240624,01\r\n");
 ```
 
 To write fixes with extensions, build them with `ExtensionsBuilder`. The writer
-rejects extensions whose layout differs from the last `I`, `J` or `M` record
-that it wrote for that record type.
+rejects extensions whose layout differs from the last `I`, `X`, `J` or `M`
+record that it wrote for that record type.
 
 ## Cargo features
 

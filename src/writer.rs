@@ -12,13 +12,17 @@ use crate::{ExtensionRecord, Record};
 /// [`InvalidRecord`] lists the checks.
 ///
 /// The writer tracks the [extension layout](ExtensionRecord) of the last `I`,
-/// `J` and `M` record that it wrote. The [extensions](crate::Extensions) of
-/// each later `B`, `K` and `N` record must use that layout. Before the first
-/// `I`, `J` or `M` record, the layout is empty.
+/// `X`, `J` and `M` record that it wrote. The [extensions](crate::Extensions)
+/// of each later `B`, `K` and `N` record must use that layout. Before the first
+/// of these records, the layout is empty.
+///
+/// A [`Record::X`] holds the extensions of the `I` record too. The writer
+/// writes only the extensions that the last `I` record doesn't declare.
 ///
 /// The writer doesn't check the order of the records. The caller is
 /// responsible for an order that the specification allows, such as the `A`
-/// record on the first line and the `H` records before the first fix.
+/// record on the first line, the `X` record directly after the `I` record and
+/// the `H` records before the first fix.
 ///
 /// The writer has no buffer of its own and writes each record in several small
 /// writes. For a file or a socket, wrap the output in a
@@ -55,8 +59,11 @@ use crate::{ExtensionRecord, Record};
 pub struct Writer<W> {
     /// The output.
     inner: W,
-    /// The extension layout of the last `I` record written, which `B` records
-    /// must use.
+    /// The extension layout of the last `I` record written, which `X` records
+    /// must extend.
+    i_record_layout: Arc<ExtensionRecord>,
+    /// The extension layout of the last `I` or `X` record written, which `B`
+    /// records must use.
     b_extension_layout: Arc<ExtensionRecord>,
     /// The extension layout of the last `J` record written, which `K` records
     /// must use.
@@ -167,24 +174,32 @@ pub enum InvalidRecord {
     /// 2-digit count can't hold.
     #[error("the record declares more than 99 extensions")]
     ExtensionCount,
-    /// An `I`, `J` or `M` record has a byte position above 999.
+    /// An `I`, `X`, `J` or `M` record has a byte position above 999.
     ///
-    /// The specification gives a position 2 digits. The writer uses 3 digits
-    /// above 99, like LXNAV flight recorders, and the reader reads at most 3.
+    /// The specification gives a position 3 digits in an `X` record and 2
+    /// digits in the other records. The writer uses 3 digits above 99 there
+    /// too, like LXNAV flight recorders, and the reader reads at most 3.
     ///
-    /// Byte positions count from the record letter. So the layout of an `I`
-    /// record can span at most 964 bytes, and that of a `J` or `M` record at
-    /// most 992 bytes.
+    /// Byte positions count from the record letter. So the layout of an `I` or
+    /// `X` record can span at most 964 bytes, and that of a `J` or `M` record
+    /// at most 992 bytes.
     #[error("an extension byte position is above 999")]
     BytePosition,
-    /// The extensions of a `B`, `K` or `N` record use another extension layout
-    /// than the last `I`, `J` or `M` record written.
+    /// The layout of an `X` record doesn't start with the extensions of the
+    /// last `I` record written.
     ///
-    /// A `B` record must use the layout of the last `I` record, a `K` record
-    /// that of the last `J` record, and an `N` record that of the last `M`
-    /// record.
+    /// The line holds only the extensions that the `I` record doesn't declare,
+    /// so the reader would read back another layout.
+    #[error("the layout of the X record doesn't start with the extensions of the last I record")]
+    XRecordLayout,
+    /// The extensions of a `B`, `K` or `N` record use another extension layout
+    /// than the last `I`, `X`, `J` or `M` record written.
+    ///
+    /// A `B` record must use the layout of the last `I` or `X` record, a `K`
+    /// record that of the last `J` record, and an `N` record that of the last
+    /// `M` record.
     /// Before the first of these records, the layout is empty.
-    #[error("the extensions don't follow the layout of the last I, J or M record")]
+    #[error("the extensions don't follow the layout of the last I, X, J or M record")]
     ExtensionLayoutMismatch,
 }
 
@@ -193,6 +208,7 @@ impl<W: io::Write> Writer<W> {
     pub fn new(inner: W) -> Writer<W> {
         Writer {
             inner,
+            i_record_layout: Arc::default(),
             b_extension_layout: Arc::default(),
             k_extension_layout: Arc::default(),
             n_extension_layout: Arc::default(),
@@ -201,8 +217,8 @@ impl<W: io::Write> Writer<W> {
 
     /// Writes the record as one line that ends with CRLF.
     ///
-    /// An `I`, `J` or `M` record sets the extension layout that later `B`, `K`
-    /// or `N` records must use.
+    /// An `I`, `X`, `J` or `M` record sets the extension layout that later `B`,
+    /// `K` or `N` records must use.
     ///
     /// # Errors
     ///
@@ -216,8 +232,8 @@ impl<W: io::Write> Writer<W> {
             Record::A(record) => record.write(&mut self.inner)?,
             Record::B(record) => {
                 // `Arc` of an `Eq` type compares pointers first, so a record
-                // that shares the `Arc` of the last `I` record matches without
-                // a comparison of the entries.
+                // that shares the `Arc` of the last `I` or `X` record matches
+                // without a comparison of the entries.
                 if *record.extensions.layout() != self.b_extension_layout {
                     return Err(InvalidRecord::ExtensionLayoutMismatch.into());
                 }
@@ -231,6 +247,7 @@ impl<W: io::Write> Writer<W> {
             Record::H(record) => record.write(&mut self.inner)?,
             Record::I(record) => {
                 record.write(&mut self.inner, b'I', FIRST_EXTENSION_BYTE)?;
+                self.i_record_layout = record.clone();
                 self.b_extension_layout = record.clone();
             }
             Record::J(record) => {
@@ -253,6 +270,10 @@ impl<W: io::Write> Writer<W> {
                     return Err(InvalidRecord::ExtensionLayoutMismatch.into());
                 }
                 record.write(&mut self.inner)?;
+            }
+            Record::X(record) => {
+                record.write_x_record(&mut self.inner, &self.i_record_layout)?;
+                self.b_extension_layout = record.clone();
             }
         }
         Ok(self.inner.write_all(b"\r\n")?)
