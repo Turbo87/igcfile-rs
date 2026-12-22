@@ -41,9 +41,8 @@ pub use n::NRecord;
 ///
 /// An IGC file is the flight log that a flight recorder (FR) writes. Appendix A
 /// of the FAI *Technical Specification for IGC-approved GNSS Flight Recorders*
-/// defines the format. This crate follows the edition with amendment list AL10,
-/// and adds the `X` record and the `DAG` and `DAP` extensions of the 3rd
-/// edition (V3.0).
+/// defines the format. This crate follows the 3rd edition (V3.0) of December
+/// 2026, with some [limitations](crate#limitations).
 ///
 /// The file is text with one record on each line. The first byte of a line is
 /// the record letter, which gives the record type. The bytes after the record
