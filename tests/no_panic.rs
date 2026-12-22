@@ -1,17 +1,17 @@
 use std::time::Duration;
 
 use igcfile::{
-    EngineNoiseLevel, FixAccuracy, GroundSpeed, OutsideAirTemperature, Policy, Reader, Record,
-    SatellitesInUse, TotalEnergyVario, TrueAirspeed, TrueTrack, VerticalAcceleration,
-    WindDirection, WindSpeed, WindVelocity,
+    EngineNoiseLevel, FixAccuracy, GroundSpeed, OutsideAirTemperature, Policy, PropulsionLevel,
+    Reader, Record, SatellitesInUse, TotalEnergyVario, TrueAirspeed, TrueTrack,
+    VerticalAcceleration, WindDirection, WindSpeed, WindVelocity,
 };
 use proptest::prelude::*;
 
 /// TLCs that a typed value reads or that add digits to a fix (`LAD`, `LOD`,
 /// `TDS`, `DAG` and `DAP`), and `SIU`, which the crate does not interpret.
-const CODES: [&[u8; 3]; 16] = [
-    b"FXA", b"ENL", b"GSP", b"TRT", b"TAS", b"VAT", b"ACZ", b"OAT", b"WDI", b"WVE", b"LAD", b"LOD",
-    b"TDS", b"DAG", b"DAP", b"SIU",
+const CODES: [&[u8; 3]; 17] = [
+    b"FXA", b"ENL", b"MOP", b"GSP", b"TRT", b"TAS", b"VAT", b"ACZ", b"OAT", b"WDI", b"WVE", b"LAD",
+    b"LOD", b"TDS", b"DAG", b"DAP", b"SIU",
 ];
 
 /// A byte that is mostly a digit, letter or sign of an IGC field, and rarely
@@ -167,6 +167,7 @@ fn read(bytes: Vec<u8>) {
                 extensions.get::<FixAccuracy>(),
                 extensions.get::<SatellitesInUse>(),
                 extensions.get::<EngineNoiseLevel>(),
+                extensions.get::<PropulsionLevel>(),
                 extensions.get::<GroundSpeed>(),
                 extensions.get::<TrueTrack>(),
                 extensions.get::<TrueAirspeed>(),

@@ -16,8 +16,8 @@ mod value;
 pub use builder::{ExtensionsBuilder, InvalidExtensionField, MissingExtensionValue};
 pub use value::{
     EngineNoiseLevel, ExtensionValue, FixAccuracy, GroundSpeed, InvalidExtensionValue,
-    OutsideAirTemperature, SatellitesInUse, TotalEnergyVario, TrueAirspeed, TrueTrack,
-    VerticalAcceleration, WindDirection, WindSpeed, WindVelocity,
+    OutsideAirTemperature, PropulsionLevel, SatellitesInUse, TotalEnergyVario, TrueAirspeed,
+    TrueTrack, VerticalAcceleration, WindDirection, WindSpeed, WindVelocity,
 };
 
 /// The most extensions of an `I`, `J` or `M` record, whose count field has 2

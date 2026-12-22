@@ -19,9 +19,9 @@ December 2026, and also reads files that follow earlier editions.
 - **Dating:** timestamps for every timed record after the `DTE` header,
   including flights that cross midnight UTC, with optional `jiff` and `time`
   support.
-- **Extensions:** typed values for the extensions of `B`, `K` and `N` records,
-  and more precise positions, times and altitudes from `LAD`, `LOD`, `TDS`,
-  `DAG` and `DAP`.
+- **Extensions:** typed values for common extensions of `B` and `K` records,
+  such as `ENL`, `MOP` and `TAS`, and more precise positions, times and
+  altitudes from `LAD`, `LOD`, `TDS`, `DAG` and `DAP`.
 
 The reader is tested against the test files of
 [go-igc](https://github.com/twpayne/go-igc) and was validated against tens of
@@ -36,6 +36,8 @@ thousands of real-world files during development.
 - Only the `DTE`, `TZN`, `FXA` and `ALG` headers have parsed values. The other
   headers, such as `FSP` and `MOP`, are text. So are the data of an event and
   the waypoints of an `LPFC` line.
+- Extensions without a typed value, such as `NET`, `HRT` and `OXY`, are bytes.
+  Implement `ExtensionValue` to add a type for one of them.
 - The crate doesn't verify the security signature in the `G` records.
 
 ## Usage

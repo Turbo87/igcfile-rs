@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use igcfile::{
     EngineNoiseLevel, ExtensionRecord, ExtensionValue, Extensions, FixAccuracy, GroundSpeed,
-    InvalidExtensionValue, OutsideAirTemperature, SatellitesInUse, Tlc, TotalEnergyVario,
-    TrueAirspeed, TrueTrack, VerticalAcceleration, WindDirection, WindSpeed, WindVelocity,
+    InvalidExtensionValue, OutsideAirTemperature, PropulsionLevel, SatellitesInUse, Tlc,
+    TotalEnergyVario, TrueAirspeed, TrueTrack, VerticalAcceleration, WindDirection, WindSpeed,
+    WindVelocity,
 };
 
 /// Extensions in a back-to-back layout of `entries`.
@@ -18,6 +19,7 @@ fn extensions_of(entries: &[(Tlc, u16)], bytes: &[u8]) -> Extensions {
 fn whole_unit_values_decode_from_three_digits() {
     assert_eq!(FixAccuracy::decode(b"012"), Some(12));
     assert_eq!(EngineNoiseLevel::decode(b"999"), Some(999));
+    assert_eq!(PropulsionLevel::decode(b"850"), Some(850));
     assert_eq!(TrueTrack::decode(b"359"), Some(359));
     assert_eq!(WindDirection::decode(b"000"), Some(0));
 }
@@ -64,6 +66,7 @@ fn unavailable_values_and_sentinels_decode_to_none() {
     // Bytes other than digits, such as the `?` of an unavailable value, decode
     // to `None`.
     assert_eq!(FixAccuracy::decode(b"???"), None);
+    assert_eq!(PropulsionLevel::decode(b"???"), None);
     assert_eq!(GroundSpeed::decode(b"12 45"), None);
     // A number that stands for an unknown value does so only at one width.
     assert_eq!(TrueAirspeed::decode(b"999"), None);
@@ -81,6 +84,7 @@ fn unlisted_widths_decode_to_none() {
     assert_eq!(GroundSpeed::decode(b"1234"), None);
     assert_eq!(OutsideAirTemperature::decode(b"021"), None);
     assert_eq!(EngineNoiseLevel::decode(b""), None);
+    assert_eq!(PropulsionLevel::decode(b"0850"), None);
 }
 
 #[test]
@@ -145,6 +149,7 @@ fn decoded_values_encode_back_to_the_same_bytes() {
     assert_decoded_values_encode_back::<FixAccuracy>(3);
     assert_decoded_values_encode_back::<SatellitesInUse>(2);
     assert_decoded_values_encode_back::<EngineNoiseLevel>(3);
+    assert_decoded_values_encode_back::<PropulsionLevel>(3);
     assert_decoded_values_encode_back::<GroundSpeed>(5);
     assert_decoded_values_encode_back::<GroundSpeed>(3);
     assert_decoded_values_encode_back::<TrueTrack>(3);

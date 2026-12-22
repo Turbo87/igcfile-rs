@@ -85,6 +85,9 @@ impl Tlc {
     /// Flight recorder security, which is OK or suspect.
     pub const FRS: Tlc = Tlc::new(*b"FRS");
     /// Means of propulsion sensor, which shows when an engine runs.
+    ///
+    /// The `MOP` header describes the sensor, and an extension holds its value
+    /// for each fix as [`PropulsionLevel`](crate::PropulsionLevel).
     pub const MOP: Tlc = Tlc::new(*b"MOP");
     /// Geodetic datum of the latitude and longitude.
     pub const DTM: Tlc = Tlc::new(*b"DTM");

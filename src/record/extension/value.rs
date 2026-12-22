@@ -260,6 +260,23 @@ decimal_marker! {
 }
 
 decimal_marker! {
+    /// The propulsion level ([TLC](crate::Tlc) `MOP`), from 0 to 999.
+    ///
+    /// It is the value of the means of propulsion sensor, which shows when an
+    /// engine runs. The [`MOP` header](crate::HValue::PropulsionSensor)
+    /// describes the sensor.
+    ///
+    /// The value has no unit. The specification requires a value over 900 at
+    /// maximum engine power and over 600 when the engine generates any forward
+    /// thrust. In unpowered flight, the value should be less than 300.
+    ///
+    /// The extension has 3 digits. The bytes `???` mean that the sensor system
+    /// does not work.
+    PropulsionLevel: MOP as u16,
+    3 => Format::unsigned(1),
+}
+
+decimal_marker! {
     /// The ground speed ([TLC](crate::Tlc) `GSP`), in km/h.
     ///
     /// The extension has 5 digits in hundredths of a km/h, or 3 digits in
