@@ -219,6 +219,11 @@ pub enum HValue {
     /// this text holds the reason.
     RecorderSecurity(Text),
     /// `MOP`, the means of propulsion sensor.
+    ///
+    /// The specification numbers further sensors `MOP2`, `MOP3` and so on, and
+    /// uses the TLCs `MP2`, `MP3` and so on for their extensions. The reader
+    /// reads `HFMOP2SENSOR:` as this variant with the
+    /// [friendly name](HRecord::friendly_name) `2SENSOR`.
     PropulsionSensor(Text),
     /// `DTM`, the geodetic datum.
     GeodeticDatum(Text),
@@ -442,6 +447,11 @@ pub enum AltitudeDatum {
     /// The geoid, which is approximately mean sea level, written as `GEO`.
     Geoid,
     /// Any other datum as text, such as `MSL`.
+    ///
+    /// The specification defines `NKN` for a datum that isn't known and `NIL`
+    /// for a GNSS altitude that isn't recorded. With `NIL`, it requires that
+    /// every fix is [not valid](crate::BRecord::valid) and has a GNSS altitude
+    /// of zero.
     ///
     /// Text that is `ELL`, `WGS84 ELLIPSOID` or `GEO` before trailing spaces
     /// reads back as [`AltitudeDatum::Ellipsoid`] or [`AltitudeDatum::Geoid`].
