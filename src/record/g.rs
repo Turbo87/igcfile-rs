@@ -10,6 +10,10 @@ use crate::WriteError;
 /// The flight recorder signs the file so that a program can detect a change to
 /// it. The signature can take several `G` record lines. This crate does not verify
 /// the signature.
+///
+/// The specification forbids fixes after a `G` record. The reader reports them as
+/// [`Violation::FixAfterGRecord`](crate::Violation::FixAfterGRecord) unless the
+/// policy allows them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GRecord {
     /// The bytes after the record letter, as the file holds them.

@@ -73,6 +73,7 @@ pub struct Policy {
     pub(crate) allow_three_digit_byte_positions: bool,
     pub(crate) allow_extension_length_mismatch: bool,
     pub(crate) allow_headers_after_first_fix: bool,
+    pub(crate) allow_fixes_after_g_record: bool,
     pub(crate) max_backward_time_step: Duration,
     pub(crate) rollover_after: Duration,
 }
@@ -111,6 +112,7 @@ impl Policy {
             allow_three_digit_byte_positions: false,
             allow_extension_length_mismatch: false,
             allow_headers_after_first_fix: false,
+            allow_fixes_after_g_record: false,
             max_backward_time_step: Duration::ZERO,
             rollover_after: TWELVE_HOURS,
         }
@@ -142,6 +144,7 @@ impl Policy {
             allow_three_digit_byte_positions: true,
             allow_extension_length_mismatch: true,
             allow_headers_after_first_fix: true,
+            allow_fixes_after_g_record: true,
             max_backward_time_step: TWELVE_HOURS,
             rollover_after: TWELVE_HOURS,
         }
@@ -372,6 +375,21 @@ impl Policy {
     /// that date.
     pub const fn allow_headers_after_first_fix(mut self, allow: bool) -> Policy {
         self.allow_headers_after_first_fix = allow;
+        self
+    }
+
+    /// Sets whether `B` records can come after a `G` record.
+    ///
+    /// The specification forbids these fixes, because they could be false data
+    /// that someone added after the flight. Some files hold a second flight after
+    /// the `G` records of the first. Reading its headers needs
+    /// [`allow_headers_after_first_fix()`](Policy::allow_headers_after_first_fix)
+    /// too.
+    ///
+    /// The setting applies only to `B` records. The specification allows `L`
+    /// records after the `G` records, such as for statistics of the flight.
+    pub const fn allow_fixes_after_g_record(mut self, allow: bool) -> Policy {
+        self.allow_fixes_after_g_record = allow;
         self
     }
 
