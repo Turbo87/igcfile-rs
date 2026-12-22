@@ -6,18 +6,18 @@ use bytes::Bytes;
 
 /// Free text in an `A`, `C`, `E`, `H` or `L` record, as bytes from the file.
 ///
-/// A text never holds a byte below 0x20. These bytes are control characters.
-/// CR and LF among them would end the line when a [`Writer`] writes the text.
+/// The specification requires UTF-8, but real files also hold other encodings.
+/// So a text keeps the bytes as read, and the caller chooses how to decode them
+/// with [`to_str()`](Text::to_str) or [`decode()`](Text::decode).
+///
+/// A text never holds a byte below 0x20, such as a tab. A CR or LF would end
+/// the line early when a [`Writer`] writes the text.
 ///
 /// A text can hold bytes above 0x7D and the reserved characters `!`, `$`, `*`,
 /// `\` and `^`. With every policy, a [`Reader`] accepts them as UTF-8 text in
 /// name fields. It accepts any others only with
 /// [`allow_bytes_outside_charset()`], which lists the name fields. A [`Writer`]
 /// writes them as they are.
-///
-/// The specification requires UTF-8, but real files also hold other encodings.
-/// So a text keeps the bytes as read, and the caller chooses how to decode them
-/// with [`to_str()`](Text::to_str) or [`decode()`](Text::decode).
 ///
 /// [`Reader`]: crate::Reader
 /// [`Writer`]: crate::Writer

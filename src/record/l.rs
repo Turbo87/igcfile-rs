@@ -4,24 +4,25 @@ use bytes::Bytes;
 
 use crate::{InvalidRecord, LineErrorKind, Text, Tlc, Violation, WriteError};
 
-/// The logbook/comments record: a comment, or data that the specification
-/// does not define.
+/// The logbook/comments record: a line of free text, such as a comment.
 ///
 /// The line is `L`, a [TLC](Tlc) for the source and text, such as
-/// `LXXXTASK SET BY THE ORGANISERS`. The source is the manufacturer or the
-/// program that wrote the line. Programs that process the file can add `L`
-/// records too, such as the `LCU::` lines that SoaringSpot adds.
+/// `LXXXTASK SET BY THE ORGANISERS`. The source names who wrote the line: the
+/// manufacturer, a program, the pilot (`PLT`) or an official observer (`OOI`).
+/// Programs that process the file can add `L` records too, such as the `LCU::`
+/// lines that SoaringSpot adds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LRecord {
-    /// The manufacturer or program that wrote the line, or `None` when the
-    /// first 3 bytes after the `L` are not a TLC.
+    /// The TLC that names who wrote the line, such as the manufacturer, a
+    /// program or the pilot (`PLT`). It is `None` when the first 3 bytes after
+    /// the `L` are not a TLC.
     ///
-    /// A missing source is a violation, which
+    /// A missing source is a deviation, which
     /// [`Policy::allow_l_record_without_source()`](crate::Policy::allow_l_record_without_source)
-    /// accepts. A source of printable ASCII bytes other than uppercase letters
-    /// and digits, such as `CU:`, is a violation, which
+    /// allows. A source of printable ASCII bytes other than uppercase letters
+    /// and digits, such as `CU:`, is a deviation, which
     /// [`Policy::allow_nonstandard_codes()`](crate::Policy::allow_nonstandard_codes)
-    /// accepts.
+    /// allows.
     pub source: Option<Tlc>,
     /// The text after the source, or every byte after the `L` when there is
     /// no source.
@@ -83,7 +84,7 @@ pub struct LRecordParsePolicy {
     /// and digits. See
     /// [`Policy::allow_nonstandard_codes()`](crate::Policy::allow_nonstandard_codes).
     pub allow_nonstandard_source: bool,
-    /// Accepts a line whose first 3 bytes are not a TLC.
+    /// Accepts a line whose first 3 bytes after the `L` are not a TLC.
     ///
     /// See [`Policy::allow_l_record_without_source()`](crate::Policy::allow_l_record_without_source).
     pub allow_missing_source: bool,

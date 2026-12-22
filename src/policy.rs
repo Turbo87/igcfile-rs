@@ -160,8 +160,7 @@ impl Policy {
         self
     }
 
-    /// Sets whether the file can hold empty lines, which the reader then
-    /// skips.
+    /// Sets whether the file can hold blank lines, which the reader then skips.
     ///
     /// A skipped line still counts for the line numbers of later lines.
     pub const fn allow_blank_lines(mut self, allow: bool) -> Policy {
@@ -173,10 +172,10 @@ impl Policy {
     /// name field, and reserved characters outside name fields.
     ///
     /// The specification allows any UTF-8 text in name fields. In every other
-    /// field, it allows only the bytes from 0x20 to 0x7D without the reserved
-    /// characters `!`, `$`, `*`, `\` and `^`. Every policy accepts UTF-8 in name
-    /// fields, whatever edition of the specification the file follows. The name
-    /// fields are:
+    /// field, it allows only the bytes of its character set: 0x20 to 0x7D
+    /// without the reserved characters `!`, `$`, `*`, `\` and `^`. The reader
+    /// accepts UTF-8 in name fields with every policy, whatever edition of the
+    /// specification the file follows. The name fields are:
     ///
     /// - The value of a `PLT`, `CM2` to `CM9`, `OOI`, `GTY`, `FTY`, `CLB` or
     ///   `SIT` [header](crate::HRecord).
@@ -373,6 +372,9 @@ impl Policy {
     /// record also drops the extensions of an earlier `X` record. A later `DTE`
     /// header sets a new date, and the reader dates the records after it from
     /// that date.
+    ///
+    /// An `A` record after the first fix isn't on the first line, so it needs
+    /// [`allow_misplaced_a_record()`](Policy::allow_misplaced_a_record) too.
     pub const fn allow_headers_after_first_fix(mut self, allow: bool) -> Policy {
         self.allow_headers_after_first_fix = allow;
         self

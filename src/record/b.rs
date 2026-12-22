@@ -53,9 +53,9 @@ pub(crate) const FIRST_EXTENSION_BYTE: u16 = 36;
 ///
 /// A fix has two altitudes. The pressure altitude comes from a barometric
 /// sensor and uses the ICAO standard atmosphere. The GNSS altitude comes from
-/// the satellite receiver and uses a geometric datum. The two values of one fix
-/// differ, because they come from different sensors and use different
-/// references.
+/// the GNSS receiver and counts from an [altitude datum](crate::AltitudeDatum).
+/// The two values of one fix differ, because they come from different sensors
+/// and use different datums.
 ///
 /// # More precision
 ///
@@ -149,7 +149,7 @@ pub struct BRecord {
     /// [`InvalidRecord::Altitude`]. [`split_altitude()`] splits a more precise
     /// altitude into this field and the `DAP` digits.
     pub pressure_altitude: f32,
-    /// The GNSS altitude in metres, from the satellite receiver.
+    /// The GNSS altitude in metres, from the GNSS receiver.
     ///
     /// The specification measures it against the WGS84 ellipsoid. An `ALG`
     /// header can name another datum, see [`AltitudeDatum`](crate::AltitudeDatum).
@@ -247,9 +247,10 @@ impl BRecord {
     /// Reads a `B` record from the bytes after the record letter, with the
     /// extensions that `layout` declares.
     ///
-    /// Basic data that doesn't parse is [`LineErrorKind::Malformed`].
-    /// Minutes of 60.000 and extensions that differ in length from `layout`
-    /// are violations, unless `policy` allows them.
+    /// Returns [`LineErrorKind::Malformed`] when the basic data doesn't parse
+    /// or a `LAD`, `LOD`, `TDS`, `DAG` or `DAP` value is neither all digits nor
+    /// all `?`. Minutes of 60.000 and extensions that differ in length from
+    /// `layout` are violations, unless `policy` allows them.
     pub(crate) fn parse(
         bytes: &Bytes,
         layout: &Arc<ExtensionRecord>,
@@ -471,7 +472,8 @@ const BASIC_DATA_DIGITS: [bool; BASIC_DATA_LENGTH] = {
 /// Reads the basic data of a `B` record.
 ///
 /// It returns a function that builds the `B` record from its extensions, or
-/// `None` when the basic data doesn't parse.
+/// `None` when the basic data doesn't parse. This avoids a placeholder for the
+/// extensions, which would allocate an empty extension layout for every fix.
 fn parse_fields(bytes: &[u8]) -> Option<impl FnOnce(Extensions) -> BRecord> {
     let mut fields: [u8; BASIC_DATA_LENGTH] = bytes.try_into().ok()?;
     let negative_pressure = replace_minus(&mut fields[24]);

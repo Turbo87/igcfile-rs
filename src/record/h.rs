@@ -22,12 +22,11 @@ use crate::{Date, InvalidRecord, LineErrorKind, Text, Tlc, Violation, WriteError
 /// - `John Doe` is the [value](HValue).
 ///
 /// The [`Reader`](crate::Reader) parses the value of each known TLC into its
-/// own [`HValue`] variant. The content of an `H` record can have two
-/// violations. One is a
-/// [nonstandard source](crate::Violation::NonstandardHRecordSource). The
-/// other is a [value that doesn't parse](crate::Violation::UnparsableKnownHeader),
-/// such as a [flight date](FlightDate) that isn't a date. The
-/// [`Policy`](crate::Policy) decides which of them the reader accepts.
+/// own [`HValue`] variant. The [`Policy`](crate::Policy) decides whether the
+/// reader accepts a
+/// [nonstandard source](crate::Violation::NonstandardHRecordSource) or a
+/// [value that doesn't parse](crate::Violation::UnparsableKnownHeader), such as
+/// a [flight date](FlightDate) that isn't a date.
 ///
 /// The [`Writer`](crate::Writer) rejects some `H` records that wouldn't read
 /// back as the same record, such as a friendly name with a `:`, with an
@@ -168,12 +167,12 @@ impl HSource {
     }
 }
 
-/// The value of an `H` record, with a variant for each header TLC that the
-/// specification defines.
+/// The value of an `H` record, with a variant for each header [TLC](crate::Tlc)
+/// that this crate knows.
 ///
 /// Most variants hold the value as [`Text`]. The `DTE`, `TZN`, `FXA` and `ALG`
-/// variants hold a parsed value. A TLC without a variant of its own gives
-/// [`HValue::Other`].
+/// variants hold a typed value. A TLC without a variant of its own, such as
+/// `FSP` or `CM3`, gives [`HValue::Other`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HValue {
     /// `DTE`, the date of the flight and the flight number.
@@ -182,8 +181,8 @@ pub enum HValue {
     ///
     /// The line holds the offset in hours with up to 2 decimals and an
     /// optional `-`, such as `-5.5` for -330 minutes. A `+` doesn't parse. The
-    /// offset is a multiple of 15 minutes. The reader rejects other offsets,
-    /// and the writer rejects them with [`InvalidRecord::TimeZoneOffset`].
+    /// offset is a multiple of 15 minutes. Other offsets don't parse, and the
+    /// writer rejects them with [`InvalidRecord::TimeZoneOffset`].
     TimeZoneOffset(i16),
     /// `FXA`, the fix accuracy in metres, written with at least 3 digits.
     FixAccuracy(u16),
@@ -225,18 +224,22 @@ pub enum HValue {
     /// reads `HFMOP2SENSOR:` as this variant with the
     /// [friendly name](HRecord::friendly_name) `2SENSOR`.
     PropulsionSensor(Text),
-    /// `DTM`, the geodetic datum.
+    /// `DTM`, the geodetic datum of the latitude and longitude.
     GeodeticDatum(Text),
     /// `ALP`, the datum of the pressure altitude.
     PressureAltitudeDatum(Text),
-    /// A TLC without a variant of its own, as `code`, and the value after the
-    /// TLC and the friendly name, as `text`.
+    /// A TLC without a variant of its own.
     ///
     /// The reader also gives this variant for a `DTE`, `TZN` or `FXA` value that
     /// doesn't parse, when
     /// [`Policy::allow_unparsable_known_headers()`](crate::Policy::allow_unparsable_known_headers)
     /// allows it.
-    Other { code: Tlc, text: Text },
+    Other {
+        /// The TLC of the header.
+        code: Tlc,
+        /// The value after the TLC and the friendly name.
+        text: Text,
+    },
 }
 
 impl HValue {
@@ -342,9 +345,9 @@ impl HValue {
         }
     }
 
-    /// Checks that the reader reads the written value back as this value.
+    /// Checks that the line can hold the flight date or the time zone offset.
     ///
-    /// The errors are [`InvalidRecord::FlightDateYear`],
+    /// Every other value passes. The errors are [`InvalidRecord::FlightDateYear`],
     /// [`InvalidRecord::FlightNumber`] and [`InvalidRecord::TimeZoneOffset`].
     fn check(&self) -> Result<(), InvalidRecord> {
         match self {

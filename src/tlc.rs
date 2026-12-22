@@ -3,8 +3,8 @@ use std::fmt;
 /// A TLC (Three-Letter Code): a code of three characters that names a kind of
 /// data in an IGC file.
 ///
-/// The IGC specification lists the TLCs in its section A.5. Several records
-/// use them:
+/// The IGC specification lists the TLCs in its section A.5, and the TLCs of the
+/// flight recorder manufacturers in section A.2.10. Several records use them:
 ///
 /// - An [`H` record](crate::HRecord) names its subject with a TLC, such as
 ///   `DTE` for the flight date in `HFDTE`.
@@ -12,8 +12,8 @@ use std::fmt;
 ///   of each [extension](crate::Extensions), such as `FXA` for the fix
 ///   accuracy.
 /// - An [`E` record](crate::ERecord) names its event with a TLC.
-/// - An [`L` record](crate::LRecord) can start with a TLC that names the
-///   manufacturer or program that wrote it.
+/// - An [`L` record](crate::LRecord) can start with a TLC that names who wrote
+///   it, such as the manufacturer, a program or the pilot.
 /// - An [`A` record](crate::ARecord) starts with the TLC of the flight
 ///   recorder manufacturer.
 ///
@@ -147,9 +147,10 @@ impl Tlc {
     ///
     /// See [`WindDirection`](crate::WindDirection).
     pub const WDI: Tlc = Tlc::new(*b"WDI");
-    /// Wind velocity, an obsolete code. Newer flight recorders write `WSP`.
+    /// Wind velocity, an obsolete TLC for the wind speed.
     ///
-    /// See [`WindVelocity`](crate::WindVelocity).
+    /// Newer flight recorders write [`WSP`](Tlc::WSP). See
+    /// [`WindVelocity`](crate::WindVelocity).
     pub const WVE: Tlc = Tlc::new(*b"WVE");
     /// Wind speed.
     ///
@@ -161,16 +162,18 @@ impl Tlc {
     /// Use it in a `const` to check the TLC during compilation. Use
     /// [`Tlc::try_from()`] for input at run time.
     ///
+    /// # Panics
+    ///
+    /// Panics when a byte is not an uppercase ASCII letter or digit. In a
+    /// `const`, the panic makes the compilation fail.
+    ///
+    /// # Examples
+    ///
     /// ```
     /// # use igcfile::Tlc;
     /// const RAI: Tlc = Tlc::new(*b"RAI");
     /// assert_eq!(RAI.as_str(), "RAI");
     /// ```
-    ///
-    /// # Panics
-    ///
-    /// Panics when a byte is not an uppercase ASCII letter or digit. In a
-    /// `const`, the panic makes the compilation fail.
     pub const fn new(code: [u8; 3]) -> Tlc {
         match Tlc::checked(code) {
             Ok(tlc) => tlc,

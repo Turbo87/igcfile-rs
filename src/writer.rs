@@ -26,7 +26,10 @@ use crate::{ExtensionRecord, Record};
 ///
 /// The writer has no buffer of its own and writes each record in several small
 /// writes. For a file or a socket, wrap the output in a
-/// [`BufWriter`](io::BufWriter).
+/// [`BufWriter`](io::BufWriter). The writer never flushes the output. After the
+/// last record, take the `BufWriter` back with
+/// [`into_inner()`](Writer::into_inner) and flush it, because a dropped
+/// `BufWriter` ignores write errors.
 ///
 /// # Examples
 ///
