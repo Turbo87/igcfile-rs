@@ -815,6 +815,12 @@ fn unparsable_known_headers_violate_strict() {
 }
 
 #[test]
+#[should_panic = "attempt to multiply with overflow"]
+fn huge_time_zone_offsets_overflow() {
+    read(b"HFTZN715828\r\n", Policy::strict());
+}
+
+#[test]
 fn lenient_reads_unparsable_known_headers_as_other() {
     let lines = read(b"HFDTEDATE:010524,\r\nHFFXA03X\r\n", Policy::lenient());
     let date = HValue::other(Tlc::DTE, Text::from_static("010524,"));
