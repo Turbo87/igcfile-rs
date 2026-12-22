@@ -219,6 +219,11 @@ pub enum HValue {
     /// this text holds the reason.
     RecorderSecurity(Text),
     /// `MOP`, the means of propulsion sensor.
+    ///
+    /// The specification numbers further sensors `MOP2`, `MOP3` and so on, and
+    /// uses the TLCs `MP2`, `MP3` and so on for their extensions. The reader
+    /// reads `HFMOP2SENSOR:` as this variant with the
+    /// [friendly name](HRecord::friendly_name) `2SENSOR`.
     PropulsionSensor(Text),
     /// `DTM`, the geodetic datum.
     GeodeticDatum(Text),
