@@ -277,7 +277,7 @@ pub enum Violation {
     /// extensions.
     ///
     /// [`Policy::allow_extension_gaps()`] allows it.
-    #[error("the extensions aren't back to back from the first byte after the basic data")]
+    #[error("the extension layout has a gap")]
     ExtensionGaps,
     /// An `I`, `X`, `J` or `M` record declares a TLC twice, or an `X` record
     /// declares a TLC of the `I` record.
@@ -300,7 +300,7 @@ pub enum Violation {
     /// An `A`, `H`, `I`, `X`, `J` or `M` record comes after the first fix.
     ///
     /// [`Policy::allow_headers_after_first_fix()`] allows it.
-    #[error("the header record comes after the first B record")]
+    #[error("the A, H, I, X, J or M record comes after the first fix")]
     HeadersAfterFirstFix,
     /// A `B` record comes after a `G` record.
     ///
@@ -311,7 +311,7 @@ pub enum Violation {
     /// [`Policy::max_backward_time_step()`] allows.
     ///
     /// [`Timestamp`] explains the [dating rules](Timestamp#dating).
-    #[error("the time steps back from the latest B record")]
+    #[error("the time steps back from the latest fix time")]
     BackwardTimeStep,
     /// A `B`, `E`, `F`, `K` or `N` record comes before the
     /// [`DTE` header](crate::FlightDate).
