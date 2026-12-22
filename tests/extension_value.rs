@@ -41,6 +41,7 @@ fn scales_depend_on_the_width() {
     assert_eq!(OutsideAirTemperature::decode(b"0215"), Some(21.5));
     assert_eq!(WindVelocity::decode(b"01250"), Some(12.5));
     assert_eq!(WindSpeed::decode(b"08193"), Some(81.93));
+    assert_eq!(WindSpeed::decode(b"089"), Some(89.0));
 }
 
 #[test]
@@ -68,6 +69,8 @@ fn unavailable_values_and_sentinels_decode_to_none() {
     assert_eq!(TrueAirspeed::decode(b"99999"), Some(999.99));
     assert_eq!(VerticalAcceleration::decode(b"9999"), None);
     assert_eq!(VerticalAcceleration::decode(b"999"), Some(99.9));
+    // The specification has no unknown value for the wind speed.
+    assert_eq!(WindSpeed::decode(b"999"), Some(999.0));
 }
 
 #[test]
@@ -77,8 +80,6 @@ fn unlisted_widths_decode_to_none() {
     assert_eq!(GroundSpeed::decode(b"1234"), None);
     assert_eq!(OutsideAirTemperature::decode(b"021"), None);
     assert_eq!(WindVelocity::decode(b"012"), None);
-    // Naviter flight recorders write `WSP` with 3 digits in an unknown unit.
-    assert_eq!(WindSpeed::decode(b"683"), None);
     assert_eq!(EngineNoiseLevel::decode(b""), None);
 }
 
@@ -157,6 +158,7 @@ fn decoded_values_encode_back_to_the_same_bytes() {
     assert_decoded_values_encode_back::<WindDirection>(3);
     assert_decoded_values_encode_back::<WindVelocity>(5);
     assert_decoded_values_encode_back::<WindSpeed>(5);
+    assert_decoded_values_encode_back::<WindSpeed>(3);
 }
 
 #[test]
