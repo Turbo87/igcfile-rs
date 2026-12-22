@@ -80,6 +80,15 @@ fn lad_lod_and_tds_values_are_all_digits_or_all_unavailable() {
 }
 
 #[test]
+fn dag_and_dap_values_are_any_bytes() {
+    let entries = [(Tlc::new(*b"DAG"), 2), (Tlc::new(*b"DAP"), 1)];
+    let layout = Arc::new(ExtensionRecord::contiguous(entries).unwrap());
+    for bytes in [&b"4?1"[..], b"-1?", b"45a"] {
+        assert!(Extensions::new(layout.clone(), bytes).is_ok());
+    }
+}
+
+#[test]
 fn checks_the_digits_of_every_entry_of_a_duplicate_code() {
     let entries = [(Tlc::LAD, 0, 1), (Tlc::FXA, 1, 1), (Tlc::LAD, 2, 1)];
     let entries = entries.map(|(code, offset, width)| ExtensionEntry {

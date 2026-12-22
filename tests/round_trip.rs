@@ -410,6 +410,15 @@ fn write(records: &[Record]) -> Vec<u8> {
     writer.into_inner()
 }
 
+#[test]
+fn rewriting_a_negative_altitude_of_zero_loses_its_sign() {
+    let input = &b"HFDTE010524\r\nB1101355206343N00006198WA-0000-0000\r\n"[..];
+    let reader = Reader::new(input, Policy::strict());
+    let read: Vec<_> = reader.map(|line| line.unwrap().record).collect();
+    let written = b"HFDTE010524\r\nB1101355206343N00006198WA0000000000\r\n";
+    assert_eq!(write(&read), written);
+}
+
 proptest! {
     #[test]
     fn reading_what_the_writer_wrote_gives_back_the_records(records in records()) {
