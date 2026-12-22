@@ -338,10 +338,12 @@ fn strict_reads_a_records_as_section_a3_1_defines_them() {
     let lines = read(b"ANAV200851\r\n", Policy::strict());
     assert_eq!(lines, [a_line(1, a_record(b"NAV", "200851"))]);
 
-    let lines = read(b"ANAV200851-FLIGHT2\r\n", Policy::strict());
-    let mut record = a_record(b"NAV", "200851");
-    record.extra_data = Some(Text::from_static("FLIGHT2"));
-    assert_eq!(lines, [a_line(1, record)]);
+    for extra_data in ["FLIGHT2", "FLIGHT_2", "FLIGHT:1", "C D-X1", "-"] {
+        let mut record = a_record(b"NAV", "200851");
+        record.extra_data = Some(Text::from_static(extra_data));
+        let line = format!("ANAV200851-{extra_data}");
+        assert_eq!(read_a(&line, Policy::strict()), [a_line(1, record)]);
+    }
 
     let lines = read(b"AXXXFLIGHT-1\r\n", Policy::strict());
     let mut record = a_record(b"XXX", "FLIGHT");
@@ -367,10 +369,9 @@ fn nonstandard_a_record_serials_violate_strict() {
 }
 
 #[test]
-fn nonstandard_a_record_extra_data_violates_strict() {
-    let extra_data = || violation(1, Some(b'A'), Violation::NonstandardARecordExtraData);
-    assert_eq!(read_a("AXCSAAA-", Policy::strict()), [extra_data()]);
-    assert_eq!(read_a("AXCSAAA-FLIGHT_2", Policy::strict()), [extra_data()]);
+fn empty_a_record_extra_data_violates_strict() {
+    let extra_data = violation(1, Some(b'A'), Violation::NonstandardARecordExtraData);
+    assert_eq!(read_a("AXCSAAA-", Policy::strict()), [extra_data]);
 }
 
 #[test]
@@ -388,8 +389,8 @@ fn each_a_record_setting_allows_only_its_deviation() {
 
     let policy = Policy::strict().allow_nonstandard_a_record_extra_data(true);
     let mut record = a_record(b"XCS", "AAA");
-    record.extra_data = Some(Text::from_static("FLIGHT_2"));
-    assert_eq!(read_a("AXCSAAA-FLIGHT_2", policy), [a_line(1, record)]);
+    record.extra_data = Some(Text::from_static(""));
+    assert_eq!(read_a("AXCSAAA-", policy), [a_line(1, record)]);
 }
 
 #[test]

@@ -227,11 +227,10 @@ pub enum Violation {
     /// [`Policy::allow_nonstandard_a_record_serial()`] allows it.
     #[error("the A record serial isn't 3 or 6 letters and digits")]
     NonstandardARecordSerial,
-    /// The [extra data](crate::ARecord::extra_data) of the `A` record is empty
-    /// or holds bytes other than letters and digits.
+    /// The [extra data](crate::ARecord::extra_data) of the `A` record is empty.
     ///
     /// [`Policy::allow_nonstandard_a_record_extra_data()`] allows it.
-    #[error("the A record extra data isn't letters and digits")]
+    #[error("the A record extra data is empty")]
     NonstandardARecordExtraData,
     /// The [TLC](crate::Tlc) of an `E` record, or the
     /// [source of an `L` record](crate::LRecord::source), holds bytes other than

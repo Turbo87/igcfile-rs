@@ -30,7 +30,7 @@ fn a_record() -> impl Strategy<Value = Record> {
     let serial = serial.prop_filter("no FLIGHT suffix", |serial| {
         !serial.as_bytes().ends_with(b"FLIGHT")
     });
-    let extra_data = proptest::option::of(text("[A-Za-z0-9]{1,20}"));
+    let extra_data = proptest::option::of(text("[ -}]{0,20}"));
     let fields = (tlc(), serial, any::<Option<u8>>(), extra_data);
     fields.prop_map(|(manufacturer, serial, flight_number, extra_data)| {
         Record::A(ARecord {

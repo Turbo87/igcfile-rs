@@ -238,12 +238,12 @@ impl Policy {
         self
     }
 
-    /// Sets whether the extra data of an `A` record can be empty or hold bytes
-    /// other than letters and digits.
+    /// Sets whether the extra data of an `A` record can be empty.
     ///
     /// The extra data is the text after the hyphen that follows the serial and
     /// any flight number. [`ARecord::extra_data`](crate::ARecord::extra_data)
-    /// holds it.
+    /// holds it. The specification uses the hyphen only as a separator before
+    /// extra data.
     pub const fn allow_nonstandard_a_record_extra_data(mut self, allow: bool) -> Policy {
         self.allow_nonstandard_a_record_extra_data = allow;
         self
