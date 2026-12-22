@@ -9,9 +9,9 @@ use proptest::prelude::*;
 
 /// TLCs that a marker type reads or that add digits to a fix (`LAD`, `LOD`,
 /// `TDS`, `DAG` and `DAP`).
-const CODES: [&[u8; 3]; 17] = [
-    b"FXA", b"ENL", b"MOP", b"GSP", b"TRT", b"TAS", b"VAT", b"ACZ", b"OAT", b"WDI", b"WVE", b"LAD",
-    b"LOD", b"TDS", b"DAG", b"DAP", b"SIU",
+const CODES: [&[u8; 3]; 18] = [
+    b"FXA", b"ENL", b"MOP", b"GSP", b"TRT", b"TAS", b"VAT", b"ACZ", b"OAT", b"WDI", b"WVE", b"WSP",
+    b"LAD", b"LOD", b"TDS", b"DAG", b"DAP", b"SIU",
 ];
 
 /// A byte that is mostly a digit, letter or sign of an IGC field, and rarely
