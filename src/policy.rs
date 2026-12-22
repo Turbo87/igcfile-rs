@@ -58,6 +58,7 @@ pub struct Policy {
     pub(crate) allow_blank_lines: bool,
     pub(crate) allow_bytes_outside_charset: bool,
     pub(crate) allow_misplaced_a_record: bool,
+    pub(crate) allow_misplaced_x_record: bool,
     pub(crate) allow_a_record_flight_number: bool,
     pub(crate) allow_nonstandard_a_record_serial: bool,
     pub(crate) allow_nonstandard_a_record_extra_data: bool,
@@ -94,6 +95,7 @@ impl Policy {
             allow_blank_lines: false,
             allow_bytes_outside_charset: false,
             allow_misplaced_a_record: false,
+            allow_misplaced_x_record: false,
             allow_a_record_flight_number: false,
             allow_nonstandard_a_record_serial: false,
             allow_nonstandard_a_record_extra_data: false,
@@ -124,6 +126,7 @@ impl Policy {
             allow_blank_lines: true,
             allow_bytes_outside_charset: true,
             allow_misplaced_a_record: true,
+            allow_misplaced_x_record: true,
             allow_a_record_flight_number: true,
             allow_nonstandard_a_record_serial: true,
             allow_nonstandard_a_record_extra_data: true,
@@ -193,6 +196,25 @@ impl Policy {
     /// The specification puts the `A` record on the first line of the file.
     pub const fn allow_misplaced_a_record(mut self, allow: bool) -> Policy {
         self.allow_misplaced_a_record = allow;
+        self
+    }
+
+    /// Sets whether an `X` record can be on a line that doesn't directly follow
+    /// the `I` record.
+    ///
+    /// The specification allows one `X` record, directly after the `I` record.
+    /// Lines with an error and skipped blank lines don't count as lines between
+    /// them. The setting also allows these `X` records:
+    ///
+    /// - An `X` record without an `I` record before it. The
+    ///   [extension layout](crate::ExtensionRecord) then holds only the
+    ///   extensions of the `X` record. The bytes before them are usually a gap,
+    ///   which needs [`allow_extension_gaps()`](Policy::allow_extension_gaps)
+    ///   too.
+    /// - A second `X` record. It replaces the extensions of the first one and
+    ///   keeps those of the `I` record.
+    pub const fn allow_misplaced_x_record(mut self, allow: bool) -> Policy {
+        self.allow_misplaced_x_record = allow;
         self
     }
 
@@ -292,18 +314,21 @@ impl Policy {
         self
     }
 
-    /// Sets whether an `I`, `J` or `M` record can leave gaps in its
+    /// Sets whether an `I`, `X`, `J` or `M` record can leave gaps in its
     /// [extension layout](crate::ExtensionRecord).
     ///
     /// A gap is a byte between two extensions, or before the first extension,
-    /// that no extension covers.
+    /// that no extension covers. The extensions of an `X` record follow those
+    /// of the `I` record.
     pub const fn allow_extension_gaps(mut self, allow: bool) -> Policy {
         self.allow_extension_gaps = allow;
         self
     }
 
-    /// Sets whether an `I`, `J` or `M` record can declare the same TLC twice.
+    /// Sets whether an `I`, `X`, `J` or `M` record can declare the same TLC
+    /// twice.
     ///
+    /// An `X` record also declares a TLC twice when the `I` record declares it.
     /// [`Extensions`](crate::Extensions) then finds the first extension with
     /// that TLC.
     pub const fn allow_duplicate_extension_codes(mut self, allow: bool) -> Policy {
@@ -313,8 +338,10 @@ impl Policy {
 
     /// Sets whether an `I`, `J` or `M` record can have byte positions above 99.
     ///
-    /// The specification gives each byte position 2 digits. LXNAV flight
-    /// recorders write positions above 99 with 3 digits.
+    /// The specification gives each byte position in these records 2 digits.
+    /// LXNAV flight recorders write positions above 99 with 3 digits. The byte
+    /// positions of an `X` record always have 3 digits, so they don't need this
+    /// setting.
     pub const fn allow_three_digit_byte_positions(mut self, allow: bool) -> Policy {
         self.allow_three_digit_byte_positions = allow;
         self
@@ -332,14 +359,16 @@ impl Policy {
         self
     }
 
-    /// Sets whether `A`, `H`, `I`, `J` and `M` records can come after the first
-    /// fix.
+    /// Sets whether `A`, `H`, `I`, `X`, `J` and `M` records can come after the
+    /// first fix.
     ///
     /// The specification puts these records before the first `B` record. Some
     /// files hold a second flight after the first, with its own `A`, `H`, `I`,
-    /// `J` and `M` records. A later `I`, `J` or `M` record then replaces the
-    /// extension layout for the records after it. A later `DTE` header sets a
-    /// new date, and the reader dates the records after it from that date.
+    /// `X`, `J` and `M` records. A later `I`, `X`, `J` or `M` record then
+    /// replaces the extension layout for the records after it. A later `I`
+    /// record also drops the extensions of an earlier `X` record. A later `DTE`
+    /// header sets a new date, and the reader dates the records after it from
+    /// that date.
     pub const fn allow_headers_after_first_fix(mut self, allow: bool) -> Policy {
         self.allow_headers_after_first_fix = allow;
         self
@@ -408,7 +437,7 @@ impl Policy {
             allow_missing_source: self.allow_l_record_without_source,
         }
     }
-    /// The settings for reading `I`, `J` and `M` records.
+    /// The settings for reading `I`, `X`, `J` and `M` records.
     pub(crate) const fn extension_record(&self) -> ExtensionRecordParsePolicy {
         ExtensionRecordParsePolicy {
             allow_gaps: self.allow_extension_gaps,

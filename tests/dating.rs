@@ -270,6 +270,7 @@ fn headers_after_the_first_fix_violate_strict() {
         DTE,
         "HFPLTJohn Doe\r\n",
         "I013636TDS\r\n",
+        "X001036036TDS\r\n",
         "J010810WDI\r\n",
         "M010810ABC\r\n",
     ];
@@ -278,11 +279,12 @@ fn headers_after_the_first_fix_violate_strict() {
     let input = [&fix("100000"), DTE, &fix("100000"), "LXXXtext\r\n"].concat();
     let input = [input.as_str(), &headers.concat()].concat();
     let policy = Policy::strict().allow_misplaced_a_record(true);
+    let policy = policy.allow_misplaced_x_record(true);
     let header = Some(Violation::HeadersAfterFirstFix);
     let violations = violations(&input, policy);
     let expected = [Some(Violation::TimedRecordBeforeDate), None, None, None];
     assert_eq!(violations[..4], expected);
-    assert_eq!(violations[4..], [header; 6]);
+    assert_eq!(violations[4..], [header; 7]);
 }
 
 #[test]

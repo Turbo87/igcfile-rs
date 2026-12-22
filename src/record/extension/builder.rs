@@ -23,8 +23,8 @@ use crate::Tlc;
 ///   bytes, which mean that the data is not available.
 ///
 /// The [`Writer`](crate::Writer) rejects a `B`, `K` or `N` record whose
-/// [extension layout](ExtensionRecord) differs from the last `I`, `J` or `M`
-/// record that it wrote for that record type. See
+/// [extension layout](ExtensionRecord) differs from the last `I`, `X`, `J` or
+/// `M` record that it wrote for that record type. See
 /// [`InvalidRecord::ExtensionLayoutMismatch`](crate::InvalidRecord::ExtensionLayoutMismatch).
 ///
 /// ```
@@ -53,10 +53,8 @@ pub struct ExtensionsBuilder {
     /// The bytes of the next build, or empty until the first value after a
     /// build is set.
     bytes: BytesMut,
-    /// The entries that have a value, one bit per entry in layout order.
-    ///
-    /// A layout has at most 99 entries, so 128 bits hold them all.
-    set_entries: u128,
+    /// Whether each entry has a value, in layout order.
+    has_value: Vec<bool>,
 }
 
 /// The error for a value that an [`ExtensionsBuilder`] cannot set.
@@ -96,10 +94,11 @@ pub struct MissingExtensionValue {
 impl Extensions {
     /// Creates an [`ExtensionsBuilder`] for the extension layout.
     pub fn builder(layout: Arc<ExtensionRecord>) -> ExtensionsBuilder {
+        let has_value = vec![false; layout.entries().len()];
         ExtensionsBuilder {
             layout,
             bytes: BytesMut::new(),
-            set_entries: 0,
+            has_value,
         }
     }
 }
@@ -172,14 +171,12 @@ impl ExtensionsBuilder {
     /// Returns [`MissingExtensionValue`] with the first declared TLC that has
     /// no value. The builder keeps its values then.
     pub fn build(&mut self) -> Result<Extensions, MissingExtensionValue> {
-        let entries = self.layout.entries();
-        let missing = (0..entries.len()).find(|&index| self.set_entries & 1 << index == 0);
-        if let Some(index) = missing {
-            let code = entries[index].code;
+        if let Some(index) = self.has_value.iter().position(|has_value| !has_value) {
+            let code = self.layout.entries()[index].code;
             return Err(MissingExtensionValue { code });
         }
         let bytes = self.bytes.split().freeze();
-        self.set_entries = 0;
+        self.has_value.fill(false);
         let layout = self.layout.clone();
         Ok(Extensions { layout, bytes })
     }
@@ -206,17 +203,16 @@ impl ExtensionsBuilder {
         code: Tlc,
         mut write: impl FnMut(&mut [u8]) -> Result<(), InvalidExtensionField>,
     ) -> Result<(), InvalidExtensionField> {
-        let entries = self.layout.entries().iter().enumerate();
-        let mask = entries
-            .filter(|(_, entry)| entry.code == code)
-            .fold(0, |mask, (index, _)| mask | 1 << index);
-        if mask == 0 {
+        let mut entries = self.layout.entries().iter();
+        let Some(first) = entries.position(|entry| entry.code == code) else {
             return Err(InvalidExtensionField::UndeclaredCode);
-        }
+        };
         self.fill();
-        self.set_entries &= !mask;
-        let entries = self.layout.entries().iter();
-        for entry in entries.filter(|entry| entry.code == code) {
+        // The TLC has no value when `write` panics.
+        self.has_value[first] = false;
+        let entries = &self.layout.entries()[first..];
+        let mut fields = entries.iter().filter(|entry| entry.code == code);
+        let result = fields.try_for_each(|entry| {
             let field = &mut self.bytes[entry.range()];
             write(field)?;
             if field.iter().any(|&byte| byte < 0x20) {
@@ -225,8 +221,13 @@ impl ExtensionsBuilder {
             if DIGIT_CODES.contains(&code) && !is_digits_or_unavailable(field) {
                 return Err(InvalidExtensionField::InvalidDigits);
             }
+            Ok(())
+        });
+        for (entry, has_value) in entries.iter().zip(&mut self.has_value[first..]) {
+            if entry.code == code {
+                *has_value = result.is_ok();
+            }
         }
-        self.set_entries |= mask;
-        Ok(())
+        result
     }
 }

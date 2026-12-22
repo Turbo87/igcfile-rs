@@ -36,10 +36,11 @@ const BYTE_ORDER_MARK: &[u8] = "\u{feff}".as_bytes();
 ///
 /// Some records depend on the lines before them. The reader keeps this state:
 ///
-/// - The [extension layout](ExtensionRecord) of the last `I`, `J` and `M`
+/// - The [extension layout](ExtensionRecord) of the last `I`, `X`, `J` and `M`
 ///   record. The reader reads the [extensions](crate::Extensions) of `B`, `K`
-///   and `N` records with it. Before the first `I`, `J` or `M` record, the
-///   layout is empty.
+///   and `N` records with it. Before the first of these records, the layout is
+///   empty. An `X` record adds its extensions to the layout of the last `I`
+///   record, and a new `I` record starts over without them.
 /// - The date from the [`DTE` header](crate::FlightDate) and the latest fix
 ///   time. The reader [dates](Timestamp#dating) each timed record with them,
 ///   which gives [`Line::timestamp`].
@@ -96,8 +97,13 @@ pub struct Reader {
     /// Skipped blank lines count.
     line_number: usize,
     policy: Policy,
+    /// The record letter of the last line without a line error.
+    last_record_type: Option<u8>,
     /// The extension layout of the last `I` record without a line error, which
-    /// `B` records use.
+    /// `X` records extend.
+    i_record_layout: Arc<ExtensionRecord>,
+    /// The extension layout of the last `I` or `X` record without a line error,
+    /// which `B` records use.
     b_extension_layout: Arc<ExtensionRecord>,
     /// The extension layout of the last `J` record without a line error, which
     /// `K` records use.
@@ -203,6 +209,12 @@ pub enum Violation {
     /// [`Policy::allow_misplaced_a_record()`] allows it.
     #[error("the A record isn't on the first line")]
     MisplacedARecord,
+    /// An `X` record doesn't directly follow the `I` record, such as an `X`
+    /// record without an `I` record or a second `X` record.
+    ///
+    /// [`Policy::allow_misplaced_x_record()`] allows it.
+    #[error("the X record doesn't directly follow the I record")]
+    MisplacedXRecord,
     /// The `A` record has a [flight number](crate::ARecord::flight_number)
     /// after its serial.
     ///
@@ -256,13 +268,14 @@ pub enum Violation {
     /// [`Policy::allow_unparsable_known_headers()`] allows it.
     #[error("the DTE, TZN or FXA value doesn't parse")]
     UnparsableKnownHeader,
-    /// An `I`, `J` or `M` record leaves a gap before or between its
+    /// An `I`, `X`, `J` or `M` record leaves a gap before or between its
     /// extensions.
     ///
     /// [`Policy::allow_extension_gaps()`] allows it.
     #[error("the extensions aren't back to back from the first byte after the basic data")]
     ExtensionGaps,
-    /// An `I`, `J` or `M` record declares a TLC twice.
+    /// An `I`, `X`, `J` or `M` record declares a TLC twice, or an `X` record
+    /// declares a TLC of the `I` record.
     ///
     /// [`Policy::allow_duplicate_extension_codes()`] allows it.
     #[error("an extension code is declared twice")]
@@ -279,7 +292,7 @@ pub enum Violation {
     /// [`Policy::allow_extension_length_mismatch()`] allows it.
     #[error("the length of the extensions differs from the layout")]
     ExtensionLengthMismatch,
-    /// An `A`, `H`, `I`, `J` or `M` record comes after the first fix.
+    /// An `A`, `H`, `I`, `X`, `J` or `M` record comes after the first fix.
     ///
     /// [`Policy::allow_headers_after_first_fix()`] allows it.
     #[error("the header record comes after the first B record")]
@@ -320,6 +333,8 @@ impl Reader {
             position: 0,
             line_number: 0,
             policy,
+            last_record_type: None,
+            i_record_layout: Arc::default(),
             b_extension_layout: Arc::default(),
             k_extension_layout: Arc::default(),
             n_extension_layout: Arc::default(),
@@ -418,6 +433,7 @@ impl Reader {
                 let allow_mismatch = policy.allow_extension_length_mismatch;
                 NRecord::parse(&rest, layout, allow_mismatch).map(Record::N)
             }
+            b'X' => self.read_x_record(&rest).map(Record::X),
             _ => Err(LineErrorKind::Malformed),
         }
     }
@@ -443,7 +459,7 @@ impl Reader {
         let policy = &self.policy;
         let header = matches!(
             record,
-            Record::A(_) | Record::H(_) | Record::I(_) | Record::J(_) | Record::M(_)
+            Record::A(_) | Record::H(_) | Record::I(_) | Record::J(_) | Record::M(_) | Record::X(_)
         );
         if header && self.after_first_fix && !policy.allow_headers_after_first_fix {
             return Err(LineErrorKind::Policy(Violation::HeadersAfterFirstFix));
@@ -464,9 +480,13 @@ impl Reader {
                 value: HValue::FlightDate(flight_date),
                 ..
             }) => self.dating.set_date(flight_date.date)?,
-            Record::I(layout) => self.b_extension_layout = layout.clone(),
+            Record::I(layout) => {
+                self.i_record_layout = layout.clone();
+                self.b_extension_layout = layout.clone();
+            }
             Record::J(layout) => self.k_extension_layout = layout.clone(),
             Record::M(layout) => self.n_extension_layout = layout.clone(),
+            Record::X(layout) => self.b_extension_layout = layout.clone(),
             Record::A(_)
             | Record::C(_)
             | Record::D(_)
@@ -484,6 +504,16 @@ impl Reader {
             return Err(LineErrorKind::Policy(Violation::MisplacedARecord));
         }
         ARecord::parse(rest, self.policy.a_record())
+    }
+
+    /// Reads an `X` record from the bytes after the record letter and checks
+    /// that it directly follows an `I` record.
+    fn read_x_record(&self, rest: &Bytes) -> Result<Arc<ExtensionRecord>, LineErrorKind> {
+        if self.last_record_type != Some(b'I') && !self.policy.allow_misplaced_x_record {
+            return Err(LineErrorKind::Policy(Violation::MisplacedXRecord));
+        }
+        let policy = self.policy.extension_record();
+        ExtensionRecord::parse_x_record(rest, &self.i_record_layout, policy).map(Arc::new)
     }
 }
 
@@ -509,6 +539,7 @@ impl Iterator for Reader {
             };
             let line = self.read_record(content, crlf, outside).and_then(|record| {
                 let timestamp = self.track_record(&record)?;
+                self.last_record_type = Some(record_type);
                 Ok(Line {
                     number,
                     record,

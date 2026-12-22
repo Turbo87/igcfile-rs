@@ -8,8 +8,9 @@ use std::fmt;
 ///
 /// - An [`H` record](crate::HRecord) names its subject with a TLC, such as
 ///   `DTE` for the flight date in `HFDTE`.
-/// - An [`I`, `J` or `M` record](crate::ExtensionRecord) declares the TLC of
-///   each [extension](crate::Extensions), such as `FXA` for the fix accuracy.
+/// - An [`I`, `X`, `J` or `M` record](crate::ExtensionRecord) declares the TLC
+///   of each [extension](crate::Extensions), such as `FXA` for the fix
+///   accuracy.
 /// - An [`E` record](crate::ERecord) names its event with a TLC.
 /// - An [`L` record](crate::LRecord) can start with a TLC that names the
 ///   manufacturer or program that wrote it.

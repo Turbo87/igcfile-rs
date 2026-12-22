@@ -1,8 +1,9 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use igcfile::{
-    ExtensionEntry, ExtensionRecord, Extensions, FixAccuracy, GroundSpeed, InvalidExtensionField,
-    InvalidExtensionValue, MissingExtensionValue, Tlc,
+    ExtensionEntry, ExtensionRecord, ExtensionValue, Extensions, FixAccuracy, GroundSpeed,
+    InvalidExtensionField, InvalidExtensionValue, MissingExtensionValue, Tlc,
 };
 
 /// A back-to-back layout of `entries`.
@@ -40,11 +41,38 @@ fn builds_extensions_from_values_bytes_and_unavailable_fields() {
 #[test]
 fn build_fails_until_every_field_is_set() {
     let mut builder = Extensions::builder(layout(&[(Tlc::FXA, 3), (Tlc::ENL, 3)]));
+    let missing = |code| Err(MissingExtensionValue { code });
+    assert_eq!(builder.build(), missing(Tlc::FXA));
     builder.set_bytes(Tlc::ENL, b"123").unwrap();
-    let missing = MissingExtensionValue { code: Tlc::FXA };
-    assert_eq!(builder.build(), Err(missing));
+    assert_eq!(builder.build(), missing(Tlc::FXA));
     builder.set_unavailable(Tlc::FXA).unwrap();
     assert_eq!(builder.build().unwrap().as_bytes(), b"???123");
+    builder.set_unavailable(Tlc::FXA).unwrap();
+    assert_eq!(builder.build(), missing(Tlc::ENL));
+}
+
+#[test]
+fn a_set_that_panics_leaves_the_code_unset() {
+    struct Panicking;
+    impl ExtensionValue for Panicking {
+        const CODE: Tlc = Tlc::FXA;
+        type Value = ();
+        fn decode(_: &[u8]) -> Option<()> {
+            None
+        }
+        fn encode(_: (), field: &mut [u8]) -> Result<(), InvalidExtensionValue> {
+            field.fill(0);
+            panic!("encode");
+        }
+    }
+
+    let mut builder = Extensions::builder(layout(&[(Tlc::FXA, 3)]));
+    builder.set_bytes(Tlc::FXA, b"012").unwrap();
+    let set = AssertUnwindSafe(|| builder.set::<Panicking>(()));
+    let panic = catch_unwind(set).unwrap_err();
+    assert_eq!(panic.downcast_ref(), Some(&"encode"));
+    let missing = MissingExtensionValue { code: Tlc::FXA };
+    assert_eq!(builder.build(), Err(missing));
 }
 
 #[test]
@@ -106,4 +134,26 @@ fn a_failed_set_leaves_the_code_unset() {
         builder.build(),
         Err(MissingExtensionValue { code: Tlc::FXA })
     );
+}
+
+#[test]
+fn builds_extensions_for_more_than_128_entries() {
+    // The TLCs `A00` to `B99` are distinct.
+    let code = |index: u8| {
+        let (letter, digits) = (b'A' + index / 100, index % 100);
+        Tlc::new([letter, b'0' + digits / 10, b'0' + digits % 10])
+    };
+    let entries: Vec<_> = (0..200).map(|index| (code(index), 1)).collect();
+    let mut builder = Extensions::builder(layout(&entries));
+    for (code, _) in entries {
+        builder.set_bytes(code, b"1").unwrap();
+    }
+    let last = Tlc::new(*b"B99");
+    let width = Err(InvalidExtensionField::WidthMismatch);
+    assert_eq!(builder.set_bytes(last, b"12"), width);
+    assert_eq!(builder.build(), Err(MissingExtensionValue { code: last }));
+    builder.set_bytes(last, b"2").unwrap();
+    let extensions = builder.build().unwrap();
+    assert_eq!(extensions.get_bytes(Tlc::new(*b"B98")), Some(&b"1"[..]));
+    assert_eq!(extensions.get_bytes(last), Some(&b"2"[..]));
 }
