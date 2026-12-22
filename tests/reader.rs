@@ -260,7 +260,7 @@ const NAME_FIELD_PREFIXES: [&str; 14] = [
 #[test]
 fn strict_reads_utf8_in_name_fields() {
     for prefix in NAME_FIELD_PREFIXES {
-        for name in ["Luka Žnidaršič", "滑翔机 🛩", "~", "\u{feff}Luka"] {
+        for name in ["Luka Žnidaršič", "滑翔机 🛩", "~", r"!$*\^", "\u{feff}Luka"] {
             let line = format!("{prefix}{name}\r\n");
             let lines = read(line.as_bytes(), Policy::strict());
             assert!(lines[0].is_ok(), "{line}");
@@ -295,6 +295,22 @@ fn utf8_outside_name_fields_violates_strict() {
     ];
     for line in lines {
         assert_outside_charset(line.as_bytes());
+    }
+}
+
+#[test]
+fn strict_reads_reserved_characters_outside_name_fields() {
+    for reserved in ['!', '$', '*', '\\', '^'] {
+        let lines = [
+            format!("HFPLTPIL{reserved}T:Luka Žnidaršič"),
+            format!("HFGIDGLIDERID:D{reserved}1994"),
+            format!("LLXVSTART:Gsp:128kmh, Alt:9639ft{reserved}"),
+            format!("GREJNGJERJKNJK{reserved}"),
+        ];
+        for line in lines {
+            let lines = read(format!("{line}\r\n").as_bytes(), Policy::strict());
+            assert!(lines[0].is_ok(), "{line}");
+        }
     }
 }
 
