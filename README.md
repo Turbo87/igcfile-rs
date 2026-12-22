@@ -9,7 +9,8 @@ position fixes of a flight and are used for competitions and badge claims.
 The file format is defined in the
 [IGC Specification](https://www.fai.org/sites/default/files/2026-12/IGC%20Specification%20V3.0%20-%202026-12-01.pdf)
 for IGC-approved flight recorders. The crate follows amendment list AL10 of
-January 2026, and adds the `X` record of the 3rd edition (V3.0).
+January 2026, and adds the `X` record and the `DAG` and `DAP` extensions of the
+3rd edition (V3.0).
 
 ## Features
 
@@ -20,7 +21,8 @@ January 2026, and adds the `X` record of the 3rd edition (V3.0).
   including flights that cross midnight UTC, with optional `jiff` and `time`
   support.
 - **Extensions:** typed values for the extensions of `B`, `K` and `N` records,
-  including `LAD`, `LOD` and `TDS` precision.
+  and more precise positions, times and altitudes from `LAD`, `LOD`, `TDS`,
+  `DAG` and `DAP`.
 
 The reader is tested against the test files of
 [go-igc](https://github.com/twpayne/go-igc) and was validated against tens of

@@ -6,10 +6,13 @@ use igcfile::{
     ARecord, AltitudeDatum, BRecord, CRecord, DRecord, Date, ERecord, ExtensionEntry,
     ExtensionRecord, Extensions, FRecord, FlightDate, GRecord, HRecord, HSource, HValue, KRecord,
     LRecord, NRecord, Policy, Reader, Record, TaskDeclaration, TaskPoint, Text, Time, Tlc, Writer,
-    split_latitude, split_longitude,
+    split_altitude, split_latitude, split_longitude,
 };
 use proptest::prelude::*;
 use proptest::sample::Index;
+
+/// The TLCs whose values are all digits or all `?`, as `Extensions` requires.
+const DIGIT_CODES: [Tlc; 5] = [Tlc::LAD, Tlc::LOD, Tlc::TDS, Tlc::DAG, Tlc::DAP];
 
 fn tlc() -> impl Strategy<Value = Tlc> {
     "[A-Z0-9]{3}".prop_map(|code| Tlc::try_from(code.as_bytes()).unwrap())
@@ -217,10 +220,17 @@ fn coordinate(max_degrees: u32) -> impl Strategy<Value = f64> {
     })
 }
 
+/// An altitude in whole metres, some of them zero with a negative sign.
+fn altitude() -> impl Strategy<Value = f32> {
+    let positive = (0..=99_999u32).prop_map(|metres| metres as f32);
+    let negative = (0..=9_999u16).prop_map(|metres| -f32::from(metres));
+    prop_oneof![positive, negative, Just(-0.0)]
+}
+
 /// A fix without extensions.
 fn fix() -> impl Strategy<Value = BRecord> {
     let position = (coordinate(90), coordinate(180), any::<bool>());
-    let altitudes = (-9999i16.., -9999i16..);
+    let altitudes = (altitude(), altitude());
     (time(), position, altitudes).prop_map(|(time, (latitude, longitude, valid), altitudes)| {
         BRecord {
             time,
@@ -236,8 +246,7 @@ fn fix() -> impl Strategy<Value = BRecord> {
 
 /// Extensions for `layout`, some of them with a length that differs from it.
 ///
-/// `LAD`, `LOD` and `TDS` values are all digits or all `?`, as `Extensions`
-/// requires.
+/// The values of [`DIGIT_CODES`] are all digits or all `?`.
 fn extensions(layout: Arc<ExtensionRecord>) -> impl Strategy<Value = Extensions> {
     let last_entry = layout.entries().last();
     let length = last_entry.map_or(0, |entry| {
@@ -297,11 +306,11 @@ fn extended_data(
     })
 }
 
-/// `bytes` with the bytes of the `LAD`, `LOD` and `TDS` entries replaced by the
-/// bytes of `digits` at the same positions, as far as `bytes` reaches.
+/// `bytes` with the bytes of the [`DIGIT_CODES`] entries replaced by the bytes
+/// of `digits` at the same positions, as far as `bytes` reaches.
 fn with_digits(layout: &ExtensionRecord, mut bytes: Vec<u8>, digits: &[u8]) -> Vec<u8> {
     for entry in layout.entries() {
-        if [Tlc::LAD, Tlc::LOD, Tlc::TDS].contains(&entry.code) {
+        if DIGIT_CODES.contains(&entry.code) {
             let start = usize::from(entry.offset).min(bytes.len());
             let end = (usize::from(entry.offset) + usize::from(entry.width)).min(bytes.len());
             bytes[start..end].copy_from_slice(&digits[start..end]);
@@ -319,7 +328,7 @@ fn with_digits(layout: &ExtensionRecord, mut bytes: Vec<u8>, digits: &[u8]) -> V
 fn layout() -> impl Strategy<Value = Arc<ExtensionRecord>> {
     let gap = prop_oneof![4 => 0u16..3, 1 => 0u16..=300];
     let width = prop_oneof![4 => 1u16..=40, 1 => 1u16..=600];
-    let digit_codes = proptest::sample::select(vec![Tlc::LAD, Tlc::LOD, Tlc::TDS]);
+    let digit_codes = proptest::sample::select(&DIGIT_CODES[..]);
     let code = prop_oneof![4 => tlc(), 1 => digit_codes];
     let entry = (code, gap, width);
     let entries = proptest::collection::vec(entry, 0..8);
@@ -410,35 +419,54 @@ fn write(records: &[Record]) -> Vec<u8> {
     writer.into_inner()
 }
 
+#[test]
+fn rewriting_a_negative_altitude_of_zero_keeps_its_sign() {
+    let input = &b"HFDTE010524\r\nB1101355206343N00006198WA-0000-0000\r\n"[..];
+    let reader = Reader::new(input, Policy::strict());
+    let read: Vec<_> = reader.map(|line| line.unwrap().record).collect();
+    assert_eq!(write(&read), input);
+}
+
 proptest! {
     #[test]
     fn reading_what_the_writer_wrote_gives_back_the_records(records in records()) {
         // The records include deviations from the specification, such as gaps
         // in a layout, which only the lenient policy accepts.
-        let reader = Reader::new(write(&records), Policy::lenient());
+        let written = write(&records);
+        let reader = Reader::new(written.clone(), Policy::lenient());
         let read: Vec<_> = reader.map(|line| line.unwrap().record).collect();
-        prop_assert_eq!(read, records);
+        prop_assert_eq!(&read, &records);
+        // Records that differ only in the sign of a zero are equal, but their
+        // bytes are not.
+        prop_assert_eq!(write(&read), written);
     }
 
     #[test]
-    fn rewriting_split_coordinates_gives_back_the_same_bytes(
+    fn rewriting_split_values_gives_back_the_same_bytes(
         latitude in coordinate_near_whole_degrees(90),
         longitude in coordinate_near_whole_degrees(180),
+        pressure_altitude in -9_999.0..=99_999.0,
+        gnss_altitude in -2.0..=2.0,
     ) {
-        let entries = [(Tlc::LAD, 3), (Tlc::LOD, 8)];
+        let entries = [(Tlc::LAD, 3), (Tlc::LOD, 8), (Tlc::DAP, 2), (Tlc::DAG, 8)];
         let layout = Arc::new(ExtensionRecord::contiguous(entries).unwrap());
         let (latitude, lad) = split_latitude::<3>(latitude);
         let (longitude, lod) = split_longitude::<8>(longitude);
-        let extensions = Extensions::new(layout.clone(), [&lad[..], &lod].concat()).unwrap();
+        let (whole_pressure_altitude, dap) = split_altitude::<2>(pressure_altitude);
+        let (whole_gnss_altitude, dag) = split_altitude::<8>(gnss_altitude);
+        let digits = [&lad[..], &lod, &dap, &dag].concat();
+        let extensions = Extensions::new(layout.clone(), digits).unwrap();
         let fix = BRecord {
             time: Time::new(11, 1, 35).unwrap(),
             latitude,
             longitude,
             valid: true,
-            pressure_altitude: 587,
-            gnss_altitude: 558,
+            pressure_altitude: whole_pressure_altitude,
+            gnss_altitude: whole_gnss_altitude,
             extensions,
         };
+        prop_assert!((fix.pressure_altitude() - pressure_altitude).abs() < 0.005_000_1);
+        prop_assert!((fix.gnss_altitude() - gnss_altitude).abs() < 0.000_000_006);
         let written = write(&[dte(), Record::I(layout), Record::B(fix)]);
         let reader = Reader::new(written.clone(), Policy::strict());
         let read: Vec<_> = reader.map(|line| line.unwrap().record).collect();

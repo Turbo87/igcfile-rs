@@ -426,7 +426,7 @@ impl FlightDate {
 ///
 /// The `ALG` header is the `H` record with the [TLC](crate::Tlc) `ALG`. A
 /// datum is the reference surface that an altitude counts from. The flight
-/// recorder measures the [GNSS altitude](crate::BRecord::gnss_altitude) of
+/// recorder measures the [GNSS altitude](field@crate::BRecord::gnss_altitude) of
 /// each fix against this datum. The specification uses the WGS84 ellipsoid as
 /// the datum, and the `ALG` header can name another one.
 #[derive(Debug, Clone, PartialEq, Eq)]

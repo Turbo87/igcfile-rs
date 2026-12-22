@@ -6,7 +6,7 @@ use igcfile::{
     ARecord, AltitudeDatum, BRecord, CRecord, DRecord, Date, ERecord, ExtensionEntry,
     ExtensionRecord, Extensions, FRecord, FlightDate, GRecord, HRecord, HSource, HValue,
     InvalidRecord, KRecord, LRecord, NRecord, Record, TaskDeclaration, TaskPoint, Text, Time, Tlc,
-    WriteError, Writer, split_latitude, split_longitude,
+    WriteError, Writer, split_altitude, split_latitude, split_longitude,
 };
 
 fn a_record(
@@ -371,8 +371,8 @@ fn b_record(latitude: f64, longitude: f64) -> BRecord {
         latitude,
         longitude,
         valid: true,
-        pressure_altitude: 587,
-        gnss_altitude: 558,
+        pressure_altitude: 587.0,
+        gnss_altitude: 558.0,
         extensions: Extensions::default(),
     }
 }
@@ -387,8 +387,8 @@ fn writes_b_records() {
     let record = BRecord {
         time: Time::new(23, 59, 59).unwrap(),
         valid: false,
-        pressure_altitude: -12,
-        gnss_altitude: -9999,
+        pressure_altitude: -12.0,
+        gnss_altitude: -9999.0,
         ..b_record(-33.5, 180.0)
     };
     let line = b"B2359593330000S18000000EV-0012-9999\r\n";
@@ -408,6 +408,25 @@ fn rounds_coordinates_once_to_thousandths_of_a_minute() {
 }
 
 #[test]
+fn rounds_altitudes_to_whole_metres() {
+    let record = |pressure_altitude, gnss_altitude| {
+        Record::B(BRecord {
+            pressure_altitude,
+            gnss_altitude,
+            ..b_record(0.0, 0.0)
+        })
+    };
+    let line = b"B1101350000000N00000000EA0058700558\r\n";
+    assert_eq!(write(&record(586.5, 558.4)), line);
+    // The highest and the lowest altitude that 5 bytes hold.
+    let line = b"B1101350000000N00000000EA99999-9999\r\n";
+    assert_eq!(write(&record(99_999.4, -9_999.4)), line);
+    // A negative value that rounds to zero keeps its sign.
+    let line = b"B1101350000000N00000000EA-0000-0000\r\n";
+    assert_eq!(write(&record(-0.4, -0.0)), line);
+}
+
+#[test]
 fn rejects_b_records_that_the_line_cant_hold() {
     let latitude = InvalidRecord::Latitude;
     for value in [f64::NAN, f64::INFINITY, 90.000_01, -90.000_01] {
@@ -420,16 +439,26 @@ fn rejects_b_records_that_the_line_cant_hold() {
         assert_matches!(rejected, WriteError::Invalid(error) if error == longitude, "{value}");
     }
     let altitude = InvalidRecord::Altitude;
-    let record = BRecord {
-        pressure_altitude: -10_000,
-        ..b_record(0.0, 0.0)
-    };
-    assert_matches!(rejection(&Record::B(record)), WriteError::Invalid(error) if error == altitude);
-    let record = BRecord {
-        gnss_altitude: -10_000,
-        ..b_record(0.0, 0.0)
-    };
-    assert_matches!(rejection(&Record::B(record)), WriteError::Invalid(error) if error == altitude);
+    for value in [
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        99_999.5,
+        -9_999.5,
+    ] {
+        let record = BRecord {
+            pressure_altitude: value,
+            ..b_record(0.0, 0.0)
+        };
+        let rejected = rejection(&Record::B(record));
+        assert_matches!(rejected, WriteError::Invalid(error) if error == altitude, "{value}");
+        let record = BRecord {
+            gnss_altitude: value,
+            ..b_record(0.0, 0.0)
+        };
+        let rejected = rejection(&Record::B(record));
+        assert_matches!(rejected, WriteError::Invalid(error) if error == altitude, "{value}");
+    }
     let fraction = InvalidRecord::FractionalSecond;
     let time = Time::new(11, 1, 35).unwrap().with_nanosecond(1).unwrap();
     let record = BRecord {
@@ -784,6 +813,26 @@ fn rejects_k_records_with_a_fraction_of_a_second() {
     let fraction = InvalidRecord::FractionalSecond;
     let rejected = rejection(&k_record(time, Extensions::default()));
     assert_matches!(rejected, WriteError::Invalid(error) if error == fraction);
+}
+
+#[test]
+fn writes_dap_and_dag_digits_from_the_extensions() {
+    let entries = [(Tlc::DAP, 1), (Tlc::DAG, 2)];
+    let layout = Arc::new(ExtensionRecord::contiguous(entries).unwrap());
+    let (pressure_altitude, dap) = split_altitude::<1>(-0.5);
+    let (gnss_altitude, dag) = split_altitude::<2>(558.25);
+    let extensions = Extensions::new(layout.clone(), [&dap[..], &dag].concat()).unwrap();
+    let mut writer = Writer::new(Vec::new());
+    writer.write(&Record::I(layout)).unwrap();
+    let record = BRecord {
+        pressure_altitude,
+        gnss_altitude,
+        extensions,
+        ..b_record(0.0, 0.0)
+    };
+    writer.write(&Record::B(record)).unwrap();
+    let lines = b"I023636DAP3738DAG\r\nB1101350000000N00000000EA-000000558525\r\n";
+    assert_eq!(writer.into_inner(), lines);
 }
 
 #[test]

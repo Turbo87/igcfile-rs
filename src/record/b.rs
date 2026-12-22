@@ -24,9 +24,6 @@ const BASIC_DATA_LENGTH: usize = 34;
 /// The byte positions of an `I` or `X` record use this count.
 pub(crate) const FIRST_EXTENSION_BYTE: u16 = 36;
 
-/// The lowest altitude in metres that a 5-byte altitude field holds.
-const MIN_ALTITUDE: i16 = -9999;
-
 /// A fix: the position and the altitudes of the aircraft at one time.
 ///
 /// The `B` record ("Fix") holds one fix. A flight recorder writes fixes at a
@@ -45,9 +42,9 @@ const MIN_ALTITUDE: i16 = -9999;
 ///   minutes and thousandths of a minute, and then a hemisphere letter: `N` or
 ///   `S`, `E` or `W`.
 /// - `V` is the [fix validity](BRecord::valid).
-/// - `PPPPP` is the [pressure altitude](BRecord::pressure_altitude) and
-///   `GGGGG` is the [GNSS altitude](BRecord::gnss_altitude), both in metres.
-///   A negative altitude starts with `-`.
+/// - `PPPPP` is the [pressure altitude](field@BRecord::pressure_altitude) and
+///   `GGGGG` is the [GNSS altitude](field@BRecord::gnss_altitude), both in
+///   metres. A negative altitude starts with `-`.
 ///
 /// The [extensions](BRecord::extensions) follow from byte 36 of the line,
 /// counted from 1 at the `B`.
@@ -63,9 +60,11 @@ const MIN_ALTITUDE: i16 = -9999;
 /// # More precision
 ///
 /// Some flight recorders write further digits in extensions: `LAD` and `LOD`
-/// for the minutes of the latitude and the longitude, and `TDS` for the
-/// fraction of the second. The fields hold the values without these digits.
-/// [`BRecord::lat()`], [`BRecord::lon()`] and [`BRecord::time()`] add them.
+/// for the minutes of the latitude and the longitude, `TDS` for the fraction of
+/// the second, and `DAP` and `DAG` for the decimals of the pressure altitude
+/// and the GNSS altitude. The fields hold the values without these digits.
+/// [`BRecord::lat()`], [`BRecord::lon()`], [`BRecord::time()`],
+/// [`BRecord::pressure_altitude()`] and [`BRecord::gnss_altitude()`] add them.
 ///
 /// # Examples
 ///
@@ -81,7 +80,7 @@ const MIN_ALTITUDE: i16 = -9999;
 /// for line in Reader::new(input.to_vec(), Policy::strict()) {
 ///     if let Record::B(fix) = line?.record {
 ///         assert!(fix.valid);
-///         assert_eq!((fix.pressure_altitude, fix.gnss_altitude), (587, 558));
+///         assert_eq!((fix.pressure_altitude, fix.gnss_altitude), (587.0, 558.0));
 ///         assert_eq!(fix.extensions.get::<FixAccuracy>(), Some(12));
 ///
 ///         // 52° 6.343' N in the basic data, 52° 6.34345' N with the LAD digits.
@@ -125,19 +124,27 @@ pub struct BRecord {
     ///
     /// A barometric sensor in the flight recorder measures the air pressure.
     /// The pressure altitude is the altitude that has this pressure in the
-    /// standard atmosphere. The [`Writer`](crate::Writer) rejects a value
-    /// below -9999 with [`InvalidRecord::Altitude`], because the 5-byte field
-    /// can't hold it.
-    pub pressure_altitude: i16,
+    /// standard atmosphere.
+    ///
+    /// The basic data holds it in whole metres, from -9999 to 99999.
+    /// [`BRecord::pressure_altitude()`] adds the decimals of a `DAP` extension.
+    /// An altitude of `-0000` is `-0.0`, so that it keeps its sign for the
+    /// decimals and when the [`Writer`](crate::Writer) writes it. The writer
+    /// rounds to whole metres and rejects a value outside this range with
+    /// [`InvalidRecord::Altitude`].
+    pub pressure_altitude: f32,
     /// The GNSS altitude in metres, from the satellite receiver.
     ///
     /// The specification measures it against the WGS84 ellipsoid. An `ALG`
     /// header can name another datum, see [`AltitudeDatum`](crate::AltitudeDatum).
     /// The value means something only for a 3D fix, see
-    /// [fix validity](BRecord::valid). The [`Writer`](crate::Writer) rejects a
-    /// value below -9999 with [`InvalidRecord::Altitude`], because the 5-byte
-    /// field can't hold it.
-    pub gnss_altitude: i16,
+    /// [fix validity](BRecord::valid). The specification requires an altitude
+    /// of zero when the GNSS altitude is not available.
+    ///
+    /// [`BRecord::gnss_altitude()`] adds the decimals of a `DAG` extension. The
+    /// range, the sign of `-0000` and the rounding are the same as for the
+    /// [pressure altitude](field@BRecord::pressure_altitude).
+    pub gnss_altitude: f32,
     /// The extensions after the basic data, in the extension layout of the
     /// last `I` record ([`Record::I`](crate::Record::I)) or `X` record
     /// ([`Record::X`](crate::Record::X)).
@@ -155,7 +162,8 @@ impl BRecord {
     /// Without a `LAD` value in the [extensions](BRecord::extensions), or when
     /// its bytes are `?`, this returns [`BRecord::latitude`].
     pub fn lat(&self) -> f64 {
-        with_digits(self.latitude, self.extensions.get_digits(Tlc::LAD))
+        let digits = self.extensions.get_digits(Tlc::LAD);
+        with_digits(self.latitude, digits, THOUSANDTHS_PER_DEGREE)
     }
 
     /// Returns the longitude with the digits of a `LOD` extension.
@@ -168,7 +176,8 @@ impl BRecord {
     /// Without a `LOD` value in the [extensions](BRecord::extensions), or when
     /// its bytes are `?`, this returns [`BRecord::longitude`].
     pub fn lon(&self) -> f64 {
-        with_digits(self.longitude, self.extensions.get_digits(Tlc::LOD))
+        let digits = self.extensions.get_digits(Tlc::LOD);
+        with_digits(self.longitude, digits, THOUSANDTHS_PER_DEGREE)
     }
 
     /// Returns the time with the fraction of the second of a `TDS` extension.
@@ -189,6 +198,32 @@ impl BRecord {
         let nanosecond = digits.fold(0, |value, &digit| value * 10 + u32::from(digit - b'0'));
         let time = self.time.with_nanosecond(nanosecond);
         time.expect("nine digits are below a full second")
+    }
+
+    /// Returns the pressure altitude in metres with the decimals of a `DAP`
+    /// extension.
+    ///
+    /// An altitude field of `00587` and the `DAP` digits `25` give 587.25
+    /// metres. The digits move the value away from zero, so `-0012` and the
+    /// digit `5` give -12.5 metres.
+    ///
+    /// Without a `DAP` value in the [extensions](BRecord::extensions), or when
+    /// its bytes are `?`, this returns the whole metres of the
+    /// [field](field@BRecord::pressure_altitude).
+    pub fn pressure_altitude(&self) -> f64 {
+        let digits = self.extensions.get_digits(Tlc::DAP);
+        with_digits(self.pressure_altitude.into(), digits, 1)
+    }
+
+    /// Returns the GNSS altitude in metres with the decimals of a `DAG`
+    /// extension.
+    ///
+    /// It works like [`BRecord::pressure_altitude()`], with a `DAG` extension
+    /// in place of a `DAP` extension. The value means something only for a 3D
+    /// fix, see [fix validity](BRecord::valid).
+    pub fn gnss_altitude(&self) -> f64 {
+        let digits = self.extensions.get_digits(Tlc::DAG);
+        with_digits(self.gnss_altitude.into(), digits, 1)
     }
 
     /// Reads a `B` record from the bytes after the record letter, with the
@@ -219,21 +254,20 @@ impl BRecord {
     /// extensions.
     ///
     /// It checks the time, the position and the altitudes before it writes
-    /// the first byte. A time with a fraction of a second, a latitude or
-    /// longitude out of range and an altitude below -9999 are
-    /// [`InvalidRecord`] errors.
+    /// the first byte. A time with a fraction of a second and a latitude,
+    /// longitude or altitude out of range are [`InvalidRecord`] errors.
     pub(crate) fn write(&self, out: &mut impl io::Write) -> Result<(), WriteError> {
         check_time(self.time)?;
         let position = Position::check(self.latitude, self.longitude)?;
-        if self.pressure_altitude < MIN_ALTITUDE || self.gnss_altitude < MIN_ALTITUDE {
-            return Err(InvalidRecord::Altitude.into());
-        }
+        let pressure_altitude = altitude_field(self.pressure_altitude)?;
+        let gnss_altitude = altitude_field(self.gnss_altitude)?;
         out.write_all(b"B")?;
         write_time(out, self.time)?;
         position.write(out)?;
-        let validity = if self.valid { 'A' } else { 'V' };
-        let (pressure, gnss) = (self.pressure_altitude, self.gnss_altitude);
-        write!(out, "{validity}{pressure:05}{gnss:05}")?;
+        let validity = if self.valid { b'A' } else { b'V' };
+        out.write_all(&[validity])?;
+        out.write_all(&pressure_altitude)?;
+        out.write_all(&gnss_altitude)?;
         Ok(out.write_all(self.extensions.as_bytes())?)
     }
 }
@@ -289,8 +323,8 @@ pub struct BRecordParsePolicy {
 ///     latitude,
 ///     longitude: -0.1033,
 ///     valid: true,
-///     pressure_altitude: 587,
-///     gnss_altitude: 558,
+///     pressure_altitude: 587.0,
+///     gnss_altitude: 558.0,
 ///     extensions: extensions.build()?,
 /// };
 /// assert!((fix.lat() - degrees).abs() < 1e-12);
@@ -298,7 +332,7 @@ pub struct BRecordParsePolicy {
 /// # }
 /// ```
 pub fn split_latitude<const N: usize>(degrees: f64) -> (f64, [u8; N]) {
-    split_coordinate(degrees)
+    split_digits(degrees, THOUSANDTHS_PER_DEGREE)
 }
 
 /// Splits a longitude into the longitude of a `B` record and the digits of a
@@ -314,48 +348,91 @@ pub fn split_latitude<const N: usize>(degrees: f64) -> (f64, [u8; N]) {
 ///
 /// `N` is at most 8. A larger `N` doesn't compile.
 pub fn split_longitude<const N: usize>(degrees: f64) -> (f64, [u8; N]) {
-    split_coordinate(degrees)
+    split_digits(degrees, THOUSANDTHS_PER_DEGREE)
 }
 
-/// Rounds `degrees` once to `N` digits after the thousandths of a minute and
-/// splits off these digits.
-fn split_coordinate<const N: usize>(degrees: f64) -> (f64, [u8; N]) {
+/// Splits an altitude in metres into the altitude of a `B` record and the
+/// digits of a `DAP` or `DAG` extension.
+///
+/// The basic data of a `B` record holds an altitude in whole metres. A `DAP`
+/// extension holds `N` decimals of the pressure altitude, and a `DAG` extension
+/// holds `N` decimals of the GNSS altitude. This function rounds `metres` to
+/// `N` decimals. It returns the whole metres and the `N` digits as ASCII bytes.
+/// [`BRecord::pressure_altitude()`] and [`BRecord::gnss_altitude()`] join the
+/// two parts again.
+///
+/// The function rounds once over all digits, so a carry reaches the metres.
+/// With 1 digit, `599.96` gives `600.0` and `0`. The sign of `metres` stays, so
+/// `-0.5` gives `-0.0` and `5`.
+///
+/// A value too large to split, NaN and infinity included, comes back with `N`
+/// zero digits. The function doesn't check the range of -9999 to 99999 metres.
+/// The [`Writer`](crate::Writer) does.
+///
+/// `N` is at most 8. A larger `N` doesn't compile.
+///
+/// # Examples
+///
+/// ```
+/// use igcfile::split_altitude;
+///
+/// let (gnss_altitude, digits) = split_altitude::<2>(558.25);
+/// assert_eq!((gnss_altitude, digits), (558.0, *b"25"));
+/// ```
+///
+/// [`split_latitude()`] has an example that builds a fix from both parts.
+pub fn split_altitude<const N: usize>(metres: f64) -> (f32, [u8; N]) {
+    let (metres, digits) = split_digits(metres, 1);
+    (metres as f32, digits)
+}
+
+/// Splits a value into the part that a field of the basic data holds and the
+/// next `N` digits.
+///
+/// The field holds multiples of `1 / field_units`, such as thousandths of a
+/// minute for a value in degrees. The function rounds `value` once to `N`
+/// digits after them.
+fn split_digits<const N: usize>(value: f64, field_units: u32) -> (f64, [u8; N]) {
     const { assert!(N <= 8, "an `f64` carries no meaningful digits beyond 8") };
     let scale = 10u64.pow(N as u32);
-    let units_per_degree = f64::from(THOUSANDTHS_PER_DEGREE) * scale as f64;
-    let units = (degrees.abs() * units_per_degree).round();
+    let units_per_whole = f64::from(field_units) * scale as f64;
+    let units = (value.abs() * units_per_whole).round();
     // An `f64` holds every integer up to 2^53, so the digits of `units` are
     // exact. The comparison is false for NaN.
     let exact = units <= 2f64.powi(53);
     if !exact {
-        return (degrees, [b'0'; N]);
+        return (value, [b'0'; N]);
     }
     let units = units as u64;
-    let mut rest = units % scale;
-    let mut digits = [b'0'; N];
-    for digit in digits.iter_mut().rev() {
-        *digit = b'0' + (rest % 10) as u8;
-        rest /= 10;
-    }
-    let thousandths = (units / scale) as f64;
-    let degrees_without_digits = thousandths / f64::from(THOUSANDTHS_PER_DEGREE);
-    (degrees_without_digits.copysign(degrees), digits)
+    let digits = ascii_digits(units);
+    let value_without_digits = (units / scale) as f64 / f64::from(field_units);
+    (value_without_digits.copysign(value), digits)
 }
 
-/// Adds `digits` to `degrees` as more digits of the minutes after the
-/// thousandths, away from zero.
+/// Returns the last `N` decimal digits of `number` as ASCII bytes, with leading
+/// zeros.
+fn ascii_digits<const N: usize>(mut number: u64) -> [u8; N] {
+    let mut digits = [b'0'; N];
+    for digit in digits.iter_mut().rev() {
+        *digit = b'0' + (number % 10) as u8;
+        number /= 10;
+    }
+    digits
+}
+
+/// Adds the digits that [`split_digits()`] splits off to `value`, away from
+/// zero.
 ///
 /// The `digits` are ASCII digits, as [`Extensions::get_digits()`] returns them.
-fn with_digits(degrees: f64, digits: Option<&[u8]>) -> f64 {
+fn with_digits(value: f64, digits: Option<&[u8]>, field_units: u32) -> f64 {
     let Some(digits) = digits else {
-        return degrees;
+        return value;
     };
     let fraction = digits.iter().rev();
     let fraction = fraction.fold(0.0, |fraction, &digit| {
         (fraction + f64::from(digit - b'0')) / 10.0
     });
-    let offset = fraction / f64::from(THOUSANDTHS_PER_DEGREE);
-    (degrees.abs() + offset).copysign(degrees)
+    (value.abs() + fraction / f64::from(field_units)).copysign(value)
 }
 
 /// Marks the bytes of the basic data that must be digits.
@@ -392,8 +469,8 @@ fn parse_fields(bytes: &[u8]) -> Option<impl FnOnce(Extensions) -> BRecord> {
         b'V' => false,
         _ => return None,
     };
-    let pressure_altitude = altitude(&digits[24..29], negative_pressure)?;
-    let gnss_altitude = altitude(&digits[29..], negative_gnss)?;
+    let pressure_altitude = altitude(&digits[24..29], negative_pressure);
+    let gnss_altitude = altitude(&digits[29..], negative_gnss);
     Some(move |extensions| BRecord {
         time,
         latitude,
@@ -521,10 +598,33 @@ fn coordinate(
 /// Converts the digit values of a 5-byte altitude field to metres, negative
 /// after a `-`.
 ///
-/// It returns `None` above 32767 metres, which an `i16` can't hold.
-fn altitude(digits: &[u8], negative: bool) -> Option<i16> {
-    let metres = i16::try_from(value(digits)).ok()?;
-    Some(if negative { -metres } else { metres })
+/// An `f32` holds every number of 5 digits exactly, and `-0.0` for `-0000`.
+fn altitude(digits: &[u8], negative: bool) -> f32 {
+    let metres = value(digits) as f32;
+    if negative { -metres } else { metres }
+}
+
+/// Rounds an altitude to whole metres and returns its 5-byte field.
+///
+/// The sign bit decides about the `-`, so `-0.0` gives `-0000`. The reader
+/// reads this field as `-0.0`, and this keeps the sign on writing.
+///
+/// A value that isn't finite, or that is outside -9999 to 99999 metres after
+/// rounding, is [`InvalidRecord::Altitude`].
+fn altitude_field(altitude: f32) -> Result<[u8; 5], InvalidRecord> {
+    let negative = altitude.is_sign_negative();
+    let max = if negative { 9_999.0 } else { 99_999.0 };
+    let metres = altitude.abs().round();
+    // The comparison is false for NaN.
+    let in_range = metres <= max;
+    if !in_range {
+        return Err(InvalidRecord::Altitude);
+    }
+    let mut field = ascii_digits(metres as u64);
+    if negative {
+        field[0] = b'-';
+    }
+    Ok(field)
 }
 
 /// Rounds the absolute value of `degrees` once to thousandths of a minute.

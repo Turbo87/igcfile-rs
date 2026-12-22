@@ -124,7 +124,7 @@ pub struct ExtensionRecord {
     ///
     /// Extensions that follow the layout have exactly this number of bytes.
     length: usize,
-    /// The `LAD`, `LOD` and `TDS` entries, whose values must be all digits or
+    /// The entries of the [`DIGIT_CODES`], whose values must be all digits or
     /// all `?`.
     digit_entries: Vec<ExtensionEntry>,
 }
@@ -217,8 +217,8 @@ pub enum InvalidExtensionRecord {
 /// [`Policy::allow_extension_length_mismatch()`](crate::Policy::allow_extension_length_mismatch).
 /// Then the positions of the extensions are not reliable, so every lookup
 /// returns `None` and [`Extensions::iter()`] yields nothing. When the length
-/// is correct, every `LAD`, `LOD` and `TDS` value is all digits, or all `?`
-/// when the digits are not available.
+/// is correct, every `LAD`, `LOD`, `TDS`, `DAG` and `DAP` value is all digits,
+/// or all `?` when the digits are not available.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Extensions {
     layout: Arc<ExtensionRecord>,
@@ -239,17 +239,18 @@ pub enum InvalidExtensions {
     /// Only [`Extensions::new()`] returns it.
     #[error("the length of the extensions differs from the layout")]
     LengthMismatch,
-    /// A `LAD`, `LOD` or `TDS` value is neither all digits nor all `?`.
-    #[error("a LAD, LOD or TDS value is neither all digits nor all `?`")]
+    /// A `LAD`, `LOD`, `TDS`, `DAG` or `DAP` value is neither all digits nor
+    /// all `?`.
+    #[error("a LAD, LOD, TDS, DAG or DAP value is neither all digits nor all `?`")]
     InvalidDigits,
 }
 
 /// The TLCs whose values add decimal digits to a field of the fix: `LAD` and
-/// `LOD` to the minutes of the latitude and longitude, and `TDS` to the
-/// seconds.
+/// `LOD` to the minutes of the latitude and longitude, `TDS` to the seconds,
+/// and `DAG` and `DAP` to the metres of the GNSS and pressure altitude.
 ///
 /// Their values are all digits, or all `?` when the digits are not available.
-const DIGIT_CODES: [Tlc; 3] = [Tlc::LAD, Tlc::LOD, Tlc::TDS];
+const DIGIT_CODES: [Tlc; 5] = [Tlc::LAD, Tlc::LOD, Tlc::TDS, Tlc::DAG, Tlc::DAP];
 
 /// The settings of a [`Policy`](crate::Policy) that
 /// [`ExtensionRecord::parse()`] and [`ExtensionRecord::parse_x_record()`] use.
@@ -490,8 +491,8 @@ impl Extensions {
     /// - [`InvalidExtensions::ControlByte`] when a byte is below 0x20.
     /// - [`InvalidExtensions::LengthMismatch`] when the bytes do not have the
     ///   length that the layout declares.
-    /// - [`InvalidExtensions::InvalidDigits`] when a `LAD`, `LOD` or `TDS`
-    ///   value is neither all digits nor all `?`.
+    /// - [`InvalidExtensions::InvalidDigits`] when a `LAD`, `LOD`, `TDS`,
+    ///   `DAG` or `DAP` value is neither all digits nor all `?`.
     pub fn new(
         layout: Arc<ExtensionRecord>,
         bytes: impl Into<Bytes>,
@@ -512,8 +513,8 @@ impl Extensions {
     ///
     /// - [`InvalidExtensions::ControlByte`] when a byte is below 0x20.
     /// - [`InvalidExtensions::InvalidDigits`] when the length matches the
-    ///   layout and a `LAD`, `LOD` or `TDS` value is neither all digits nor all
-    ///   `?`.
+    ///   layout and a `LAD`, `LOD`, `TDS`, `DAG` or `DAP` value is neither all
+    ///   digits nor all `?`.
     pub fn new_lenient(
         layout: Arc<ExtensionRecord>,
         bytes: impl Into<Bytes>,
@@ -558,8 +559,8 @@ impl Extensions {
     /// length of the bytes differs from the layout.
     pub fn get_bytes(&self, code: Tlc) -> Option<&[u8]> {
         let find = |(entry_code, _): &(Tlc, &[u8])| *entry_code == code;
-        // `BRecord` looks up `LAD`, `LOD` and `TDS` for every fix, so these
-        // lookups search only the short list of digit entries.
+        // `BRecord` looks up the digit codes for every fix, so these lookups
+        // search only the short list of digit entries.
         let value = if DIGIT_CODES.contains(&code) {
             self.digit_values().find(find)
         } else {
@@ -569,7 +570,7 @@ impl Extensions {
     }
 
     /// Returns the digits of the first extension with the TLC, which must be
-    /// `LAD`, `LOD` or `TDS`.
+    /// one of the [`DIGIT_CODES`].
     ///
     /// Returns `None` when [`Extensions::get_bytes()`] does, and for `?` bytes.
     pub(crate) fn get_digits(&self, code: Tlc) -> Option<&[u8]> {
@@ -593,7 +594,7 @@ impl Extensions {
         self.values(&self.layout.entries)
     }
 
-    /// Returns the TLC and the bytes of each `LAD`, `LOD` and `TDS` extension
+    /// Returns the TLC and the bytes of each extension of the [`DIGIT_CODES`]
     /// in layout order.
     fn digit_values(&self) -> impl Iterator<Item = (Tlc, &[u8])> {
         self.values(&self.layout.digit_entries)

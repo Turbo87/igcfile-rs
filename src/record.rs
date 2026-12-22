@@ -19,7 +19,7 @@ pub mod l;
 pub mod n;
 
 pub use a::ARecord;
-pub use b::{BRecord, split_latitude, split_longitude};
+pub use b::{BRecord, split_altitude, split_latitude, split_longitude};
 pub use c::{CRecord, TaskDeclaration, TaskPoint};
 pub use d::DRecord;
 pub use e::ERecord;
@@ -42,7 +42,8 @@ pub use n::NRecord;
 /// An IGC file is the flight log that a flight recorder (FR) writes. Appendix A
 /// of the FAI *Technical Specification for IGC-approved GNSS Flight Recorders*
 /// defines the format. This crate follows the edition with amendment list AL10,
-/// and adds the `X` record of the 3rd edition (V3.0).
+/// and adds the `X` record and the `DAG` and `DAP` extensions of the 3rd
+/// edition (V3.0).
 ///
 /// The file is text with one record on each line. The first byte of a line is
 /// the record letter, which gives the record type. The bytes after the record
@@ -259,8 +260,8 @@ fn check_raw_bytes(bytes: &[u8]) -> Result<(), InvalidRecord> {
 /// `HHMMSS` time, and the extensions that `layout` declares follow them.
 ///
 /// Returns [`LineErrorKind::Malformed`] when there are fewer than 6 bytes, the
-/// time is not valid or a `LAD`, `LOD` or `TDS` value is neither all digits nor
-/// all `?`.
+/// time is not valid or a `LAD`, `LOD`, `TDS`, `DAG` or `DAP` value is neither
+/// all digits nor all `?`.
 ///
 /// Extensions that differ in length from `layout` are a
 /// [`Violation::ExtensionLengthMismatch`](crate::Violation::ExtensionLengthMismatch),
