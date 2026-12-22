@@ -162,13 +162,25 @@ impl Policy {
         self
     }
 
-    /// Sets whether lines can hold bytes above 0x7D.
+    /// Sets whether lines can hold bytes above 0x7D that aren't UTF-8 text in a
+    /// name field.
     ///
-    /// The specification allows only the bytes from 0x20 to 0x7D. Real files
-    /// hold other bytes in text, such as the UTF-8 bytes of an `ä` in a site
-    /// name. The reader keeps these bytes in the record. A byte below 0x20
-    /// inside a line, such as a tab, makes the line
-    /// [malformed](crate::LineErrorKind::Malformed) under every policy.
+    /// The specification allows any UTF-8 text in name fields, and only the
+    /// bytes from 0x20 to 0x7D in every other field. Every policy accepts UTF-8
+    /// in name fields, whatever edition of the specification the file follows.
+    /// The name fields are:
+    ///
+    /// - The value of a `PLT`, `CM2` to `CM9`, `OOI`, `GTY`, `FTY`, `CLB` or
+    ///   `SIT` [header](crate::HRecord).
+    /// - The [name of a task point](crate::TaskPoint::name).
+    /// - The text of an [`L` record](crate::LRecord) with the source `PLT`,
+    ///   `OOI` or `PFC`. `PFC` lines hold the waypoints that a pilot claims
+    ///   after the flight.
+    ///
+    /// Real files hold other bytes too, such as names in Windows-1252 or an `ö`
+    /// in the comments of a flight recorder. The reader keeps these bytes in
+    /// the record. A byte below 0x20 inside a line, such as a tab, makes the
+    /// line [malformed](crate::LineErrorKind::Malformed) under every policy.
     pub const fn allow_bytes_outside_charset(mut self, allow: bool) -> Policy {
         self.allow_bytes_outside_charset = allow;
         self

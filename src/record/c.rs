@@ -118,6 +118,12 @@ impl CRecord {
         Ok(CRecord::Declaration(declaration))
     }
 
+    /// Returns the name of a task point from the bytes after the record
+    /// letter, or `None` for any other line.
+    pub(crate) fn name_field(bytes: &Bytes) -> Option<Text> {
+        TaskPoint::parse(bytes).map(|point| point.name)
+    }
+
     /// Writes the `C` record without a line ending.
     ///
     /// Returns the errors of [`TaskDeclaration::write()`] and

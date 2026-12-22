@@ -9,14 +9,14 @@ use bytes::Bytes;
 /// A text never holds a byte below 0x20. These bytes are control characters.
 /// CR and LF among them would end the line when a [`Writer`] writes the text.
 ///
-/// The IGC character set ends at 0x7D, but a text can hold bytes above it.
-/// A [`Reader`] returns such bytes only with
-/// [`allow_bytes_outside_charset()`], and a [`Writer`] writes them as they
-/// are.
+/// A text can hold bytes above 0x7D. With every policy, a [`Reader`] accepts
+/// them as UTF-8 text in name fields. It accepts any others only with
+/// [`allow_bytes_outside_charset()`], which lists the name fields. A [`Writer`]
+/// writes them as they are.
 ///
-/// IGC files have no single encoding for bytes above 0x7F. So a text keeps
-/// the bytes as read, and the caller chooses how to decode them with
-/// [`to_str()`](Text::to_str) or [`decode()`](Text::decode).
+/// The specification requires UTF-8, but real files also hold other encodings.
+/// So a text keeps the bytes as read, and the caller chooses how to decode them
+/// with [`to_str()`](Text::to_str) or [`decode()`](Text::decode).
 ///
 /// [`Reader`]: crate::Reader
 /// [`Writer`]: crate::Writer

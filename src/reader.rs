@@ -31,8 +31,8 @@ const BYTE_ORDER_MARK: &[u8] = "\u{feff}".as_bytes();
 ///
 /// The specification forbids flight recorders to write a byte order mark, but
 /// requires readers to ignore it. The reader ignores a UTF-8 byte order mark at
-/// the start of the input with every policy. Anywhere else, its bytes are
-/// [outside the character set](Violation::BytesOutsideCharset).
+/// the start of the input with every policy. Anywhere else, it treats the mark
+/// like any other [character above 0x7D](Policy::allow_bytes_outside_charset).
 ///
 /// Some records depend on the lines before them. The reader keeps this state:
 ///
@@ -190,10 +190,12 @@ pub enum Violation {
     /// [`Policy::allow_blank_lines()`] allows it.
     #[error("the line is blank")]
     BlankLine,
-    /// The line holds a byte above 0x7D.
+    /// The line holds a byte above 0x7D outside a name field, or a name field
+    /// that isn't valid UTF-8.
     ///
-    /// [`Policy::allow_bytes_outside_charset()`] allows it.
-    #[error("the line holds bytes outside 0x20 to 0x7D")]
+    /// [`Policy::allow_bytes_outside_charset()`] allows it and lists the name
+    /// fields.
+    #[error("the line holds bytes outside the character set")]
     BytesOutsideCharset,
     /// An `A` record is on a line other than the first.
     ///
@@ -373,11 +375,15 @@ impl Reader {
         if !crlf && !policy.allow_non_crlf_line_endings {
             return Err(LineErrorKind::Policy(Violation::NonCrlfLineEnding));
         }
-        if outside.high_bytes && !policy.allow_bytes_outside_charset {
+        let record_type = content[0];
+        let rest = self.input.slice(range.start + 1..range.end);
+        if outside.high_bytes
+            && !policy.allow_bytes_outside_charset
+            && !has_high_bytes_only_in_name(record_type, &rest)
+        {
             return Err(LineErrorKind::Policy(Violation::BytesOutsideCharset));
         }
-        let rest = self.input.slice(range.start + 1..range.end);
-        match content[0] {
+        match record_type {
             b'A' => self.read_a_record(&rest).map(Record::A),
             b'B' => {
                 let layout = &self.b_extension_layout;
@@ -530,6 +536,25 @@ impl OutsideCharset {
             high_bytes: bytes.iter().any(|&byte| byte > 0x7d),
         }
     }
+}
+
+/// Whether a line holds bytes above 0x7D only in its
+/// [name field](Policy::allow_bytes_outside_charset), and that field is valid
+/// UTF-8.
+///
+/// `rest` holds the bytes after the record letter.
+fn has_high_bytes_only_in_name(record_type: u8, rest: &Bytes) -> bool {
+    let name = match record_type {
+        b'C' => CRecord::name_field(rest),
+        b'H' => HRecord::name_field(rest),
+        b'L' => LRecord::name_field(rest),
+        _ => None,
+    };
+    name.is_some_and(|name| {
+        // A name field reaches to the end of the line.
+        let before_name = &rest[..rest.len() - name.as_bytes().len()];
+        before_name.iter().all(|&byte| byte <= 0x7d) && name.to_str().is_ok()
+    })
 }
 
 /// The index of the first byte outside 0x20 to 0x7D, or `None` if there is

@@ -209,7 +209,7 @@ fn an_input_of_only_a_byte_order_mark_yields_no_lines() {
 }
 
 #[test]
-fn byte_order_marks_after_the_start_are_errors() {
+fn later_byte_order_marks_before_a_record_are_errors() {
     let second_mark = b"\xef\xbb\xbf\xef\xbb\xbfAXCSAAA\r\n";
     let outside = |number| violation(number, Some(0xef), Violation::BytesOutsideCharset);
     assert_eq!(read(second_mark, Policy::strict()), [outside(1)]);
@@ -229,6 +229,73 @@ fn bytes_outside_the_charset_violate_strict() {
     let lines = read(b"AXCSAAA-\xc4\r\nAXCSAAA-~\r\n", Policy::strict());
     let outside = |number| violation(number, Some(b'A'), Violation::BytesOutsideCharset);
     assert_eq!(lines, [outside(1), outside(2)]);
+}
+
+/// Asserts that the strict policy rejects `line` for its charset.
+fn assert_outside_charset(line: &[u8]) {
+    let input = [line, b"\r\n"].concat();
+    let outside = violation(1, Some(line[0]), Violation::BytesOutsideCharset);
+    let shown = line.escape_ascii();
+    assert_eq!(read(&input, Policy::strict()), [outside], "{shown}");
+}
+
+/// The bytes before each kind of name field.
+const NAME_FIELD_PREFIXES: [&str; 14] = [
+    "HFPLTPILOT:",
+    "HFPLT",
+    "HOPLTPILOT:",
+    "HFCM2CREW2:",
+    "HFCM9CREW9:",
+    "HOOOIOOID:",
+    "HFGTYGLIDERTYPE:",
+    "HFFTYFRTYPE:",
+    "HFCLBCLUB:",
+    "HFSITSITE:",
+    "C5111359N00101899WTAKEOFF ",
+    "LPLT",
+    "LOOI",
+    "LPFC5111359N00101899WTAKEOFF ",
+];
+
+#[test]
+fn strict_reads_utf8_in_name_fields() {
+    for prefix in NAME_FIELD_PREFIXES {
+        for name in ["Luka Žnidaršič", "滑翔机 🛩", "~", "\u{feff}Luka"] {
+            let line = format!("{prefix}{name}\r\n");
+            let lines = read(line.as_bytes(), Policy::strict());
+            assert!(lines[0].is_ok(), "{line}");
+            assert_eq!(lines, read(line.as_bytes(), Policy::lenient()));
+        }
+    }
+}
+
+#[test]
+fn invalid_utf8_in_name_fields_violates_strict() {
+    for prefix in NAME_FIELD_PREFIXES {
+        // An `ü` in Windows-1252, a cut-off `ü` in UTF-8, and a mix of both
+        // encodings.
+        for name in [&b"M\xfcller"[..], b"M\xc3", b"\xc3\xbc \xfc"] {
+            assert_outside_charset(&[prefix.as_bytes(), name].concat());
+        }
+    }
+}
+
+#[test]
+fn utf8_outside_name_fields_violates_strict() {
+    let lines = [
+        "HFPLTPILÖT:Luka Žnidaršič",
+        "HFCM1CREW1:Žnidaršič",
+        "HFCCLCOMPETITIONCLASS:Clase estándar",
+        "HFGIDGLIDERID:Ž",
+        "C2108150938410000000000025Žnidaršič",
+        "C5111359N0010189éWTAKEOFF Lasham",
+        "E104533PEVŽ",
+        "LXXXŽnidaršič",
+        "LŽPLT",
+    ];
+    for line in lines {
+        assert_outside_charset(line.as_bytes());
+    }
 }
 
 #[test]

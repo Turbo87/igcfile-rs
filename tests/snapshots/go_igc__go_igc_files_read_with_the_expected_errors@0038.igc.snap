@@ -5,7 +5,5 @@ input_file: tests/go-igc/0038.igc
 ---
 strict:
   A Policy(NonstandardARecordSerial): 1 from line 1
-  H Policy(BytesOutsideCharset): 1 from line 5
   H Policy(NonstandardHRecordSource): 1 from line 7
-  C Policy(BytesOutsideCharset): 3 from line 29
 lenient:
