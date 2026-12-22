@@ -6,5 +6,4 @@ input_file: tests/go-igc/0025.igc
 strict:
   A Policy(NonstandardARecordSerial): 1 from line 1
   H Policy(UnparsableKnownHeader): 1 from line 6
-  H Policy(BytesOutsideCharset): 1 from line 7
 lenient:

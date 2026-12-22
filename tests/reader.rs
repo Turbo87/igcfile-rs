@@ -209,7 +209,7 @@ fn an_input_of_only_a_byte_order_mark_yields_no_lines() {
 }
 
 #[test]
-fn byte_order_marks_after_the_start_are_errors() {
+fn later_byte_order_marks_before_a_record_are_errors() {
     let second_mark = b"\xef\xbb\xbf\xef\xbb\xbfAXCSAAA\r\n";
     let outside = |number| violation(number, Some(0xef), Violation::BytesOutsideCharset);
     assert_eq!(read(second_mark, Policy::strict()), [outside(1)]);
@@ -258,10 +258,13 @@ const NAME_FIELD_PREFIXES: [&str; 14] = [
 ];
 
 #[test]
-fn utf8_in_name_fields_violates_strict() {
+fn strict_reads_utf8_in_name_fields() {
     for prefix in NAME_FIELD_PREFIXES {
-        for name in ["Luka Žnidaršič", "滑翔机 🛩", "~"] {
-            assert_outside_charset(format!("{prefix}{name}").as_bytes());
+        for name in ["Luka Žnidaršič", "滑翔机 🛩", "~", "\u{feff}Luka"] {
+            let line = format!("{prefix}{name}\r\n");
+            let lines = read(line.as_bytes(), Policy::strict());
+            assert!(lines[0].is_ok(), "{line}");
+            assert_eq!(lines, read(line.as_bytes(), Policy::lenient()));
         }
     }
 }

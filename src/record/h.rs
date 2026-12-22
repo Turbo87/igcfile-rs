@@ -78,6 +78,18 @@ impl HRecord {
         Ok(HRecord::new(source, friendly_name, value))
     }
 
+    /// Returns the value of a header that holds a name, from the bytes after
+    /// the record letter, or `None` for any other line.
+    pub(crate) fn name_field(bytes: &Bytes) -> Option<Text> {
+        let (_, _, code, text) = parse_fields(bytes)?;
+        match code.as_bytes() {
+            b"PLT" | b"OOI" | b"GTY" | b"FTY" | b"CLB" | b"SIT" => Some(text),
+            // Crew members count from 2, because the pilot is the first one.
+            [b'C', b'M', b'2'..=b'9'] => Some(text),
+            _ => None,
+        }
+    }
+
     /// Writes the `H` record from its record letter to the end of its value.
     ///
     /// It checks the source, the friendly name and the value before it writes

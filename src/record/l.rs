@@ -50,6 +50,15 @@ impl LRecord {
         Ok(LRecord { source, text })
     }
 
+    /// Returns the text of a line whose source is `PLT`, `OOI` or `PFC`, from
+    /// the bytes after the record letter, or `None` for any other line.
+    pub(crate) fn name_field(bytes: &Bytes) -> Option<Text> {
+        match leading_code(bytes)?.as_bytes() {
+            b"PLT" | b"OOI" | b"PFC" => Text::from_bytes(bytes.slice(3..)).ok(),
+            _ => None,
+        }
+    }
+
     /// Writes the `L` record without a line ending.
     ///
     /// Returns [`InvalidRecord::LRecordSource`] when there is no source but the
