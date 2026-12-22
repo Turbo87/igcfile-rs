@@ -53,6 +53,11 @@ fn fix(time: &str) -> String {
     format!("B{time}5206343N00006198WA0058700558\r\n")
 }
 
+/// A fix with a `TDS` value of 1 byte, for the layout of [`TDS`].
+fn fix_with_tds(time: &str, tds: char) -> String {
+    format!("B{time}5206343N00006198WA0058700558{tds}\r\n")
+}
+
 fn event(time: &str) -> String {
     format!("E{time}PEV\r\n")
 }
@@ -74,6 +79,9 @@ fn more_data(time: &str) -> String {
 
 /// The `DTE` header for 2024-05-01.
 const DTE: &str = "HFDTE010524\r\n";
+
+/// The `I` record that declares a `TDS` extension of 1 byte.
+const TDS: &str = "I013636TDS\r\n";
 
 #[test]
 fn timed_records_take_the_date_from_the_dte_line() {
@@ -183,11 +191,73 @@ fn lenient_dates_steps_back_up_to_rollover_after_on_the_current_day() {
 
 #[test]
 fn dating_compares_the_tds_fraction() {
-    let fix = |tds| format!("B1000005206343N00006198WA0058700558{tds}\r\n");
-    let input = [DTE, "I013636TDS\r\n", &fix(5), &fix(2)].concat();
+    let fixes = ['5', '2'].map(|tds| fix_with_tds("100000", tds));
+    let input = [DTE, TDS, &fixes.concat()].concat();
     let backward = Some(Violation::BackwardTimeStep);
     let violations = violations(&input, Policy::strict());
     assert_eq!(violations, [None, None, None, backward]);
+}
+
+#[test]
+fn whole_second_times_in_the_second_of_the_clock() {
+    let records = [
+        event("100000"),
+        satellites("100000"),
+        data("100000"),
+        more_data("100000"),
+        fix_with_tds("100000", '?'),
+        fix_with_tds("100000", '0'),
+    ];
+    let input = [DTE, TDS, &fix_with_tds("100000", '5'), &records.concat()].concat();
+    let backward = Some(Violation::BackwardTimeStep);
+    let violations = violations(&input, Policy::strict());
+    assert_eq!(violations[..3], [None; 3]);
+    assert_eq!(violations[3..], [backward; 6]);
+    let timestamps = timestamps(&input, Policy::lenient());
+    assert_eq!(timestamps[3..], [Some(at(0, (10, 0, 0))); 6]);
+}
+
+#[test]
+fn whole_second_fixes_in_the_second_of_the_clock_leave_the_clock() {
+    let fixes = ['5', '?', '2'].map(|tds| fix_with_tds("100000", tds));
+    let input = [DTE, TDS, &fixes.concat()].concat();
+    let backward = Some(Violation::BackwardTimeStep);
+    let violations = violations(&input, Policy::strict());
+    assert_eq!(violations, [None, None, None, backward, backward]);
+}
+
+#[test]
+fn whole_second_times_in_the_second_of_the_clock_without_rollover_after() {
+    let input = [DTE, TDS, &fix_with_tds("100000", '5'), &data("100000")].concat();
+    let policy = Policy::strict().rollover_after(Duration::ZERO);
+    assert_eq!(timestamps(&input, policy)[3], Some(at(1, (10, 0, 0))));
+}
+
+#[test]
+fn whole_second_times_just_after_midnight() {
+    let fixes = ["235959", "000000"].map(|time| fix_with_tds(time, '5'));
+    let input = [DTE, TDS, &fixes.concat(), &data("000000"), &data("235959")].concat();
+    let backward = Some(Violation::BackwardTimeStep);
+    let violations = violations(&input, Policy::strict());
+    assert_eq!(violations, [None, None, None, None, backward, backward]);
+    let timestamps = timestamps(&input, Policy::lenient());
+    let expected = [Some(at(1, (0, 0, 0))), Some(at(0, (23, 59, 59)))];
+    assert_eq!(timestamps[4..], expected);
+}
+
+#[test]
+fn whole_second_steps_back_from_a_clock_with_a_fraction() {
+    let events = ["095959", "095958"].map(event);
+    let input = [DTE, TDS, &fix_with_tds("100000", '5'), &events.concat()].concat();
+    let second = Duration::from_secs(1);
+    let policy = Policy::strict().max_backward_time_step(second);
+    let backward = Some(Violation::BackwardTimeStep);
+    let expected = [None, None, None, backward, backward];
+    assert_eq!(violations(&input, policy), expected);
+    // Both events are more than one second behind the clock.
+    let expected = [Some(at(1, (9, 59, 59))), Some(at(1, (9, 59, 58)))];
+    let timestamps = timestamps(&input, policy.rollover_after(second));
+    assert_eq!(timestamps[3..], expected);
 }
 
 #[test]
