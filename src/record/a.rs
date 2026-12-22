@@ -42,10 +42,12 @@ pub struct ARecord {
     /// The text after the hyphen that follows the serial and any flight
     /// number, or `None` when the line has no such hyphen.
     ///
-    /// Extra data that is empty or holds bytes other than ASCII letters and
-    /// digits is a violation, which
+    /// The specification allows any text without the characters that it
+    /// [reserves or limits to name fields][charset]. Empty extra data is a
+    /// violation, which
     /// [`Policy::allow_nonstandard_a_record_extra_data()`][setting] accepts.
     ///
+    /// [charset]: crate::Policy::allow_bytes_outside_charset
     /// [setting]: crate::Policy::allow_nonstandard_a_record_extra_data
     pub extra_data: Option<Text>,
 }
@@ -63,8 +65,7 @@ pub struct ARecordParsePolicy {
     ///
     /// [setting]: crate::Policy::allow_nonstandard_a_record_serial
     pub allow_nonstandard_serial: bool,
-    /// Accepts extra data that is empty or holds bytes other than ASCII
-    /// letters and digits. See
+    /// Accepts empty extra data. See
     /// [`Policy::allow_nonstandard_a_record_extra_data()`][setting].
     ///
     /// [setting]: crate::Policy::allow_nonstandard_a_record_extra_data
@@ -94,14 +95,14 @@ impl ARecord {
     pub(crate) fn parse(bytes: &Bytes, policy: ARecordParsePolicy) -> Result<Self, LineErrorKind> {
         let record = parse_fields(bytes).ok_or(LineErrorKind::Malformed)?;
         let serial = record.serial.as_bytes();
-        let standard_serial = matches!(serial.len(), 3 | 6) && is_letters_and_digits(serial);
-        let extra_data = record.extra_data.as_ref().map(Text::as_bytes);
-        let standard_extra_data = extra_data.is_none_or(is_letters_and_digits);
+        let standard_length = matches!(serial.len(), 3 | 6);
+        let standard_serial = standard_length && serial.iter().all(u8::is_ascii_alphanumeric);
+        let empty_extra_data = record.extra_data == Some(Text::from_static(""));
         let violation = if record.flight_number.is_some() && !policy.allow_flight_number {
             Violation::ARecordFlightNumber
         } else if !standard_serial && !policy.allow_nonstandard_serial {
             Violation::NonstandardARecordSerial
-        } else if !standard_extra_data && !policy.allow_nonstandard_extra_data {
+        } else if empty_extra_data && !policy.allow_nonstandard_extra_data {
             Violation::NonstandardARecordExtraData
         } else {
             return Ok(record);
@@ -188,10 +189,4 @@ fn split_flight_number(bytes: &Bytes) -> Option<(Bytes, u8)> {
         _ => head,
     };
     Some((bytes.slice(..head.len()), number))
-}
-
-/// Returns whether `bytes` is not empty and holds only ASCII letters, in
-/// either case, and ASCII digits.
-fn is_letters_and_digits(bytes: &[u8]) -> bool {
-    !bytes.is_empty() && bytes.iter().all(u8::is_ascii_alphanumeric)
 }
