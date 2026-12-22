@@ -187,8 +187,8 @@ fn control_bytes_inside_a_line_are_malformed() {
 
 #[test]
 fn unknown_record_letters_are_malformed() {
-    let input = b"AXCSAAA\r\nXYZ\r\n";
-    let expected = [a_line(1, a_record(b"XCS", "AAA")), malformed(2, b'X')];
+    let input = b"AXCSAAA\r\nZYX\r\n";
+    let expected = [a_line(1, a_record(b"XCS", "AAA")), malformed(2, b'Z')];
     assert_eq!(read(input, Policy::strict()), expected);
     assert_eq!(read(input, Policy::lenient()), expected);
 }
@@ -437,9 +437,9 @@ fn malformed_a_records_are_malformed_in_both_presets() {
 
 #[test]
 fn reading_continues_after_an_error() {
-    let lines = read(b"AXCSAAA\r\nX\r\nAXCSAAB\r\n", Policy::strict());
+    let lines = read(b"AXCSAAA\r\nZ\r\nAXCSAAB\r\n", Policy::strict());
     let misplaced = violation(3, Some(b'A'), Violation::MisplacedARecord);
-    assert_eq!(lines[1..], [malformed(2, b'X'), misplaced]);
+    assert_eq!(lines[1..], [malformed(2, b'Z'), misplaced]);
 }
 
 #[test]
@@ -1243,6 +1243,55 @@ fn extension_length_mismatches_violate_strict() {
         };
         assert_eq!(record.extensions.get_bytes(Tlc::FXA), None);
     }
+}
+
+/// The `I` record of the example file in section A.6 of the specification,
+/// which declares 17 extensions in bytes 36 to 98.
+const EXAMPLE_I_RECORD: &str = "I173638FXA3940SIU4143ENL4448TAS4953GSP5456TRT5761VAT\
+    6265OAT6670NET7173MOP7477ACZ7881AOR8284AOP8588AOA8991CUR9294VO19598RPM";
+
+/// The `X` record of the same example file, which declares 3 more extensions
+/// in bytes 99 to 107.
+const EXAMPLE_X_RECORD: &str = "X003099101MOT102104COT105107LE1";
+
+/// A fix of the same example file, up to byte 98.
+const EXAMPLE_FIX: &str = "B1109184427040N00543597EA0060000754\
+    018090000000000015281000000295000000000090-01002700000010010001";
+
+#[test]
+fn reads_the_x_record_of_the_specification_example() {
+    let input = format!("{EXAMPLE_I_RECORD}\r\n{EXAMPLE_X_RECORD}\r\n{EXAMPLE_FIX}001002003\r\n");
+    let input = dated(&input);
+    let lines = read(input.as_bytes(), Policy::strict());
+    assert_eq!(lines[2], malformed(3, b'X'));
+    let mismatch = violation(4, Some(b'B'), Violation::ExtensionLengthMismatch);
+    assert_eq!(lines[3], mismatch);
+
+    let lines = read(input.as_bytes(), Policy::lenient());
+    assert_eq!(lines[2], malformed(3, b'X'));
+    let Ok(Line {
+        record: Record::B(fix),
+        ..
+    }) = &lines[3]
+    else {
+        panic!("{:?}", lines[3]);
+    };
+    assert_eq!(fix.extensions.iter().count(), 0);
+}
+
+#[test]
+fn reads_a_file_of_the_3rd_edition_with_an_x_record() {
+    // The `I` record declares `XYZ` in bytes 36 to 98.
+    let xyz = "0".repeat(63);
+    let input = format!(
+        "\u{feff}ALXV050003\r\nHFFSPSPECIFICATIONVERSION:3.0\r\nHFDTEDATE:070926,02\r\n\
+         HFPLTPILOT:Luka Žnidaršič\r\nI013698XYZ\r\n{EXAMPLE_X_RECORD}\r\n\
+         B1109184427040N00543597EA0060000754{xyz}001002003\r\n"
+    );
+    let lines = read(input.as_bytes(), Policy::strict());
+    assert!(lines[..5].iter().all(Result::is_ok));
+    let mismatch = violation(7, Some(b'B'), Violation::ExtensionLengthMismatch);
+    assert_eq!(lines[5..], [malformed(6, b'X'), mismatch]);
 }
 
 fn k_line(number: usize, extensions: Extensions) -> Item {
