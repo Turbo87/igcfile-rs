@@ -119,6 +119,11 @@ pub struct BRecord {
     ///
     /// A 3D fix has a GNSS altitude. A 2D fix has a position from the GNSS
     /// receiver, but no GNSS altitude.
+    ///
+    /// Without GNSS data, the specification requires the last position that the
+    /// receiver obtained, so a `V` fix can repeat an old position. It also
+    /// requires that the flight recorder still records the pressure altitude and
+    /// takes the time from its own clock.
     pub valid: bool,
     /// The pressure altitude in metres, against the ICAO standard atmosphere.
     ///
