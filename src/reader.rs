@@ -113,6 +113,8 @@ pub struct Reader {
     n_extension_layout: Arc<ExtensionRecord>,
     /// Whether a `B` record without a line error came before.
     after_first_fix: bool,
+    /// Whether a `G` record without a line error came before.
+    after_g_record: bool,
     /// The date and the clock that date timed records.
     dating: Dating,
 }
@@ -296,6 +298,11 @@ pub enum Violation {
     /// [`Policy::allow_headers_after_first_fix()`] allows it.
     #[error("the header record comes after the first B record")]
     HeadersAfterFirstFix,
+    /// A `B` record comes after a `G` record.
+    ///
+    /// [`Policy::allow_fixes_after_g_record()`] allows it.
+    #[error("the B record comes after a G record")]
+    FixAfterGRecord,
     /// A timed record lies further behind the latest fix time than
     /// [`Policy::max_backward_time_step()`] allows.
     ///
@@ -338,6 +345,7 @@ impl Reader {
             k_extension_layout: Arc::default(),
             n_extension_layout: Arc::default(),
             after_first_fix: false,
+            after_g_record: false,
             dating: Dating::default(),
         }
     }
@@ -465,6 +473,9 @@ impl Reader {
         }
         match record {
             Record::B(record) => {
+                if self.after_g_record && !policy.allow_fixes_after_g_record {
+                    return Err(LineErrorKind::Policy(Violation::FixAfterGRecord));
+                }
                 let timestamp = self.dating.date_fix(record.time(), policy)?;
                 self.after_first_fix = true;
                 return Ok(Some(timestamp));
@@ -475,6 +486,7 @@ impl Reader {
             | Record::N(NRecord { time, .. }) => {
                 return self.dating.date(*time, policy).map(Some);
             }
+            Record::G(_) => self.after_g_record = true,
             Record::H(HRecord {
                 value: HValue::FlightDate(flight_date),
                 ..
@@ -486,12 +498,7 @@ impl Reader {
             Record::J(layout) => self.k_extension_layout = layout.clone(),
             Record::M(layout) => self.n_extension_layout = layout.clone(),
             Record::X(layout) => self.b_extension_layout = layout.clone(),
-            Record::A(_)
-            | Record::C(_)
-            | Record::D(_)
-            | Record::G(_)
-            | Record::H(_)
-            | Record::L(_) => {}
+            Record::A(_) | Record::C(_) | Record::D(_) | Record::H(_) | Record::L(_) => {}
         }
         Ok(None)
     }

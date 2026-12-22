@@ -354,6 +354,43 @@ fn headers_after_the_first_fix_violate_strict() {
 }
 
 #[test]
+fn fixes_after_a_g_record_violate_strict() {
+    // The event steps back from the fixes after the `G` records, but not from the
+    // fix before them.
+    let input = [
+        DTE,
+        &fix("100000"),
+        "GABCDEF\r\n",
+        "GABCDEF\r\n",
+        "LXXXtext\r\n",
+        &fix("110000"),
+        &fix("110001"),
+        &event("100001"),
+    ]
+    .concat();
+    let after_g = Some(Violation::FixAfterGRecord);
+    let strict = violations(&input, Policy::strict());
+    assert_eq!(strict[..5], [None; 5]);
+    assert_eq!(strict[5..], [after_g, after_g, None]);
+    let policy = Policy::strict().allow_fixes_after_g_record(true);
+    let backward = Some(Violation::BackwardTimeStep);
+    let allowed = violations(&input, policy);
+    assert_eq!(allowed[..7], [None; 7]);
+    assert_eq!(allowed[7], backward);
+    let timestamps = timestamps(&input, Policy::lenient());
+    let times = [(11, 0, 0), (11, 0, 1), (10, 0, 1)];
+    assert_eq!(timestamps[5..], times.map(|time| Some(at(0, time))));
+}
+
+#[test]
+fn g_records_with_errors_dont_count_for_the_fixes_after_them() {
+    let input = [DTE, "GABC!\r\n", &fix("100000")].concat();
+    let outside = Some(Violation::BytesOutsideCharset);
+    let violations = violations(&input, Policy::strict());
+    assert_eq!(violations, [None, outside, None]);
+}
+
+#[test]
 fn dte_lines_after_the_first_fix_reset_the_date_and_the_clock() {
     let input = [DTE, &fix("100000"), "HFDTE200624\r\n", &fix("090000")].concat();
     let policy = Policy::strict().allow_headers_after_first_fix(true);
