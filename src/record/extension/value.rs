@@ -334,11 +334,13 @@ decimal_marker! {
     /// `WVE` is obsolete since the 3rd edition of the specification. Newer
     /// flight recorders write `WSP`, which [`WindSpeed`] reads.
     ///
-    /// The extension has 5 digits in hundredths of a km/h. Amendment list AL10
-    /// of the specification also mentions a wind direction for `WVE`, but this
-    /// type holds only the speed. [`WindDirection`] holds the direction.
+    /// The extension has 5 digits in hundredths of a km/h, or 3 digits in
+    /// whole km/h. Amendment list AL10 of the specification also mentions a
+    /// wind direction for `WVE`, but this type holds only the speed.
+    /// [`WindDirection`] holds the direction.
     WindVelocity: WVE as f64,
     5 => Format::unsigned(100),
+    3 => Format::unsigned(1),
 }
 
 decimal_marker! {
