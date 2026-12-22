@@ -8,9 +8,8 @@ position fixes of a flight and are used for competitions and badge claims.
 
 The file format is defined in the
 [IGC Specification](https://www.fai.org/sites/default/files/2026-12/IGC%20Specification%20V3.0%20-%202026-12-01.pdf)
-for IGC-approved flight recorders. The crate follows amendment list AL10 of
-January 2026, and adds the `X` record and the `DAG` and `DAP` extensions of the
-3rd edition (V3.0).
+for IGC-approved flight recorders. The crate follows the 3rd edition (V3.0) of
+December 2026, and also reads files that follow earlier editions.
 
 ## Features
 
@@ -27,6 +26,17 @@ January 2026, and adds the `X` record and the `DAG` and `DAP` extensions of the
 The reader is tested against the test files of
 [go-igc](https://github.com/twpayne/go-igc) and was validated against tens of
 thousands of real-world files during development.
+
+## Limitations
+
+- `Policy::strict()` checks each line and some rules about the order of the
+  lines. It doesn't check every rule of the specification. For example, it
+  accepts a file without a mandatory record, a line that is too long, or a
+  three-letter code in a record type that the specification doesn't list for it.
+- Only the `DTE`, `TZN`, `FXA` and `ALG` headers have parsed values. The other
+  headers, such as `FSP` and `MOP`, are text. So are the data of an event and
+  the waypoints of an `LPFC` line.
+- The crate doesn't verify the security signature in the `G` records.
 
 ## Usage
 

@@ -8,7 +8,7 @@ use crate::{ExtensionRecord, Extensions, LineErrorKind, Time, WriteError};
 
 /// Data that a flight recorder writes less often than fixes, at one UTC time.
 ///
-/// The `K` record ("Data needed less frequently than fixes") holds a time and
+/// The `K` record ("Additional data") holds a time and
 /// [extensions](crate::Extensions). The last `J` record
 /// ([`Record::J`](crate::Record::J)) declares their
 /// [extension layout](crate::ExtensionRecord). A `K` record line looks like

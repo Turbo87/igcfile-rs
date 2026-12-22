@@ -36,7 +36,7 @@ pub(crate) const FIRST_EXTENSION_BYTE: u16 = 36;
 ///
 /// The spaces only make the fields easier to see. The line has no spaces.
 ///
-/// - `HHMMSS` is the [time](BRecord::time) in UTC.
+/// - `HHMMSS` is the [time](field@BRecord::time) in UTC.
 /// - `DDMMmmmN` is the [latitude](BRecord::latitude) and `DDDMMmmmE` is the
 ///   [longitude](BRecord::longitude), both on WGS84. Each has degrees,
 ///   minutes and thousandths of a minute, and then a hemisphere letter: `N` or
@@ -188,7 +188,7 @@ impl BRecord {
     /// this time.
     ///
     /// Without a `TDS` value in the [extensions](BRecord::extensions), or when
-    /// its bytes are `?`, this returns [`BRecord::time`].
+    /// its bytes are `?`, this returns [`BRecord::time`](field@BRecord::time).
     pub fn time(&self) -> Time {
         let Some(digits) = self.extensions.get_digits(Tlc::TDS) else {
             return self.time;

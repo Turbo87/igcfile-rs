@@ -10,12 +10,16 @@ use crate::{LineErrorKind, Time, WriteError};
 ///
 /// The line is `F HHMMSS` and the satellite IDs, without spaces. Each ID has 2
 /// bytes, such as `F1200000408121520` for the satellites 04, 08, 12, 15 and
-/// 20. A flight recorder writes a new `F` record when the set of satellites
-/// changes.
+/// 20.
+///
+/// A flight recorder writes an `F` record when the fixes start, and then at
+/// least every 5 minutes. It can also write one when the set of satellites
+/// changes. Before the 3rd edition of the specification (V3.0), such a change
+/// was the only reason for a further `F` record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FRecord {
-    /// The UTC time when the set of satellites changed, without a fraction of a
-    /// second.
+    /// The UTC time when the receiver uses these satellites, without a fraction
+    /// of a second.
     ///
     /// The [`Line::timestamp`](crate::Line::timestamp) gives its date.
     pub time: Time,

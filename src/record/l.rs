@@ -4,7 +4,7 @@ use bytes::Bytes;
 
 use crate::{InvalidRecord, LineErrorKind, Text, Tlc, Violation, WriteError};
 
-/// The log book/comments record: a comment, or data that the specification
+/// The logbook/comments record: a comment, or data that the specification
 /// does not define.
 ///
 /// The line is `L`, a [TLC](Tlc) for the source and text, such as
