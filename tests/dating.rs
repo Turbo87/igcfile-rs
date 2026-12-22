@@ -209,10 +209,7 @@ fn whole_second_times_in_the_second_of_the_clock() {
         fix_with_tds("100000", '0'),
     ];
     let input = [DTE, TDS, &fix_with_tds("100000", '5'), &records.concat()].concat();
-    let backward = Some(Violation::BackwardTimeStep);
-    let violations = violations(&input, Policy::strict());
-    assert_eq!(violations[..3], [None; 3]);
-    assert_eq!(violations[3..], [backward; 6]);
+    assert_eq!(violations(&input, Policy::strict()), [None; 9]);
     let timestamps = timestamps(&input, Policy::lenient());
     assert_eq!(timestamps[3..], [Some(at(0, (10, 0, 0))); 6]);
 }
@@ -223,14 +220,14 @@ fn whole_second_fixes_in_the_second_of_the_clock_leave_the_clock() {
     let input = [DTE, TDS, &fixes.concat()].concat();
     let backward = Some(Violation::BackwardTimeStep);
     let violations = violations(&input, Policy::strict());
-    assert_eq!(violations, [None, None, None, backward, backward]);
+    assert_eq!(violations, [None, None, None, None, backward]);
 }
 
 #[test]
 fn whole_second_times_in_the_second_of_the_clock_without_rollover_after() {
     let input = [DTE, TDS, &fix_with_tds("100000", '5'), &data("100000")].concat();
     let policy = Policy::strict().rollover_after(Duration::ZERO);
-    assert_eq!(timestamps(&input, policy)[3], Some(at(1, (10, 0, 0))));
+    assert_eq!(timestamps(&input, policy)[3], Some(at(0, (10, 0, 0))));
 }
 
 #[test]
@@ -239,7 +236,7 @@ fn whole_second_times_just_after_midnight() {
     let input = [DTE, TDS, &fixes.concat(), &data("000000"), &data("235959")].concat();
     let backward = Some(Violation::BackwardTimeStep);
     let violations = violations(&input, Policy::strict());
-    assert_eq!(violations, [None, None, None, None, backward, backward]);
+    assert_eq!(violations, [None, None, None, None, None, backward]);
     let timestamps = timestamps(&input, Policy::lenient());
     let expected = [Some(at(1, (0, 0, 0))), Some(at(0, (23, 59, 59)))];
     assert_eq!(timestamps[4..], expected);
@@ -252,10 +249,9 @@ fn whole_second_steps_back_from_a_clock_with_a_fraction() {
     let second = Duration::from_secs(1);
     let policy = Policy::strict().max_backward_time_step(second);
     let backward = Some(Violation::BackwardTimeStep);
-    let expected = [None, None, None, backward, backward];
+    let expected = [None, None, None, None, backward];
     assert_eq!(violations(&input, policy), expected);
-    // Both events are more than one second behind the clock.
-    let expected = [Some(at(1, (9, 59, 59))), Some(at(1, (9, 59, 58)))];
+    let expected = [Some(at(0, (9, 59, 59))), Some(at(1, (9, 59, 58)))];
     let timestamps = timestamps(&input, policy.rollover_after(second));
     assert_eq!(timestamps[3..], expected);
 }
