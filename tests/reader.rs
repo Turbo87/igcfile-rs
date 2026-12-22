@@ -231,6 +231,70 @@ fn bytes_outside_the_charset_violate_strict() {
     assert_eq!(lines, [outside(1), outside(2)]);
 }
 
+/// Asserts that the strict policy rejects `line` for its charset.
+fn assert_outside_charset(line: &[u8]) {
+    let input = [line, b"\r\n"].concat();
+    let outside = violation(1, Some(line[0]), Violation::BytesOutsideCharset);
+    let shown = line.escape_ascii();
+    assert_eq!(read(&input, Policy::strict()), [outside], "{shown}");
+}
+
+/// The bytes before each kind of name field.
+const NAME_FIELD_PREFIXES: [&str; 14] = [
+    "HFPLTPILOT:",
+    "HFPLT",
+    "HOPLTPILOT:",
+    "HFCM2CREW2:",
+    "HFCM9CREW9:",
+    "HOOOIOOID:",
+    "HFGTYGLIDERTYPE:",
+    "HFFTYFRTYPE:",
+    "HFCLBCLUB:",
+    "HFSITSITE:",
+    "C5111359N00101899WTAKEOFF ",
+    "LPLT",
+    "LOOI",
+    "LPFC5111359N00101899WTAKEOFF ",
+];
+
+#[test]
+fn utf8_in_name_fields_violates_strict() {
+    for prefix in NAME_FIELD_PREFIXES {
+        for name in ["Luka Žnidaršič", "滑翔机 🛩", "~"] {
+            assert_outside_charset(format!("{prefix}{name}").as_bytes());
+        }
+    }
+}
+
+#[test]
+fn invalid_utf8_in_name_fields_violates_strict() {
+    for prefix in NAME_FIELD_PREFIXES {
+        // An `ü` in Windows-1252, a cut-off `ü` in UTF-8, and a mix of both
+        // encodings.
+        for name in [&b"M\xfcller"[..], b"M\xc3", b"\xc3\xbc \xfc"] {
+            assert_outside_charset(&[prefix.as_bytes(), name].concat());
+        }
+    }
+}
+
+#[test]
+fn utf8_outside_name_fields_violates_strict() {
+    let lines = [
+        "HFPLTPILÖT:Luka Žnidaršič",
+        "HFCM1CREW1:Žnidaršič",
+        "HFCCLCOMPETITIONCLASS:Clase estándar",
+        "HFGIDGLIDERID:Ž",
+        "C2108150938410000000000025Žnidaršič",
+        "C5111359N0010189éWTAKEOFF Lasham",
+        "E104533PEVŽ",
+        "LXXXŽnidaršič",
+        "LŽPLT",
+    ];
+    for line in lines {
+        assert_outside_charset(line.as_bytes());
+    }
+}
+
 #[test]
 fn a_records_after_the_first_line_violate_strict() {
     let lines = read(b"AXCSAAA\r\nAXCSAAB\r\n", Policy::strict());
