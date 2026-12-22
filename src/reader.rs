@@ -115,7 +115,7 @@ pub struct Reader {
     after_first_fix: bool,
     /// Whether a `G` record without a line error came before.
     after_g_record: bool,
-    /// The date and the clock that date timed records.
+    /// The flight date and the latest fix time that date timed records.
     dating: Dating,
 }
 

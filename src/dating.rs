@@ -6,16 +6,17 @@ use crate::{Date, LineErrorKind, Policy, Time, Timestamp, Violation};
 /// The state of a reader that dates timed records, as [`Timestamp`] describes.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Dating {
-    /// The date of the latest accepted `DTE` header, or `None` before the
-    /// first one.
+    /// The date of the last accepted `DTE` header, or `None` before the first
+    /// one.
     date: Option<Date>,
-    /// The latest time of the fixes since the `DTE` header, in nanoseconds
-    /// since midnight at the start of `date`, or `None` before the first fix.
+    /// The [latest fix time](Timestamp#dating), in nanoseconds since midnight
+    /// at the start of `date`, or `None` before the first fix since the last
+    /// accepted `DTE` header.
     clock: Option<i64>,
 }
 
 impl Dating {
-    /// Takes the date of a `DTE` header and clears the clock.
+    /// Takes the date of a `DTE` header and clears the latest fix time.
     ///
     /// Until a fix follows the last accepted `DTE` header, a date that differs
     /// from the date of that header is a [`Violation::ConflictingDate`]. After
@@ -30,8 +31,10 @@ impl Dating {
         Ok(())
     }
 
-    /// Dates a fix and moves the clock to it when the fix is later than the
-    /// clock.
+    /// Dates a fix, and updates the latest fix time when the fix is later.
+    ///
+    /// Returns the errors of [`Dating::date()`], and then leaves the latest fix
+    /// time as it is.
     pub(crate) fn date_fix(
         &mut self,
         time: Time,
@@ -44,19 +47,13 @@ impl Dating {
         Ok(timestamp)
     }
 
-    /// Dates a timed record against the clock without moving it.
+    /// Dates a timed record by the [dating rules](Timestamp#dating), and leaves
+    /// the latest fix time as it is.
     ///
-    /// Without a `DTE` header, this is a [`Violation::TimedRecordBeforeDate`].
-    /// Without a clock, the record gets the time of day on the `DTE` date.
-    /// Otherwise the record lies within one day of the clock. A time of day
-    /// that is up to `rollover_after` behind the clock steps back, and a step
-    /// back above `max_backward_time_step` is a [`Violation::BackwardTimeStep`].
-    /// Any other time of day steps forward. Both steps can cross midnight.
-    ///
-    /// For a time without a fraction of a second, this method ignores the
-    /// fraction of the clock. `E`, `F`, `K` and `N` records can't hold a
-    /// fraction, so they would otherwise step back from a fix in the same
-    /// second.
+    /// Returns [`Violation::TimedRecordBeforeDate`] without a `DTE` header, and
+    /// [`Violation::BackwardTimeStep`] for a step back above
+    /// `max_backward_time_step`. Returns [`LineErrorKind::Malformed`] when the
+    /// timestamp is outside the range of [`Timestamp`].
     pub(crate) fn date(&self, time: Time, policy: &Policy) -> Result<Timestamp, LineErrorKind> {
         let date = self
             .date
@@ -69,13 +66,15 @@ impl Dating {
                 nanoseconds: time,
             });
         };
+        // `E`, `F`, `K` and `N` records can't hold a fraction, so they would
+        // otherwise step back from a fix in the same second.
         if whole_seconds {
             clock -= clock.rem_euclid(NANOSECONDS_PER_SECOND);
         }
         let rollover_after = nanoseconds(policy.rollover_after).min(NANOSECONDS_PER_DAY);
-        // How far the time of day lies ahead of the clock, from zero to just
-        // below one day. A time equal to the clock stays a step of zero even
-        // when `rollover_after` is a full day.
+        // How far the time of day lies ahead of the latest fix time, from zero
+        // to just below one day. A time equal to the latest fix time stays a
+        // step of zero even when `rollover_after` is a full day.
         let forward = (time - clock).rem_euclid(NANOSECONDS_PER_DAY);
         let step = if forward == 0 || forward < NANOSECONDS_PER_DAY - rollover_after {
             forward
@@ -86,7 +85,7 @@ impl Dating {
             }
             -back
         };
-        // The sum overflows only 292 years past the `DTE` date. That takes a
+        // The sum overflows only 292 years past the flight date. That takes a
         // crafted file of more than a hundred thousand fixes, each many hours
         // after the one before.
         let nanoseconds = clock.checked_add(step).ok_or(LineErrorKind::Malformed)?;

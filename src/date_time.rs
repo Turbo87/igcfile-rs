@@ -182,52 +182,54 @@ pub(crate) const NANOSECONDS_PER_SECOND: i64 = 1_000_000_000;
 /// The nanoseconds in one day of 24 hours without a leap second.
 pub(crate) const NANOSECONDS_PER_DAY: i64 = 24 * 60 * 60 * NANOSECONDS_PER_SECOND;
 
-/// The UTC date and time of a timed record.
+/// The UTC date and time of a timed record, such as a fix.
 ///
 /// A timestamp holds the date of the [`DTE` header](crate::FlightDate) and
 /// the time in UTC since the midnight at the start of that date.
 ///
-/// The `B`, `E`, `F`, `K` and `N` records hold only a time of day. A
-/// [`Reader`] dates each of them and puts the result in [`Line::timestamp`].
-/// The date comes from the [flight date] of the `DTE` header. When a flight
-/// crosses midnight UTC, the time of day starts again at `000000`, but the
-/// header still gives the date of the first day. So the reader finds how many
-/// days after the `DTE` date each record lies.
+/// The `B`, `E`, `F`, `K` and `N` [records](crate::Record) are the timed
+/// records. Each of them holds only a time of day. A [`Reader`] dates them and
+/// puts the result in [`Line::timestamp`]. The date comes from the
+/// [flight date] of the `DTE` header. When a flight crosses midnight UTC, the
+/// time of day starts again at `000000`, but the header still gives the date of
+/// the first day. So the reader finds how many days after the flight date each
+/// record lies.
 ///
-/// For a record after the midnight at the end of the `DTE` date,
+/// For a record after the midnight at the end of the flight date,
 /// [`nanoseconds`](Timestamp::nanoseconds) is one day or more. Before the
-/// midnight at the start of the `DTE` date, it is below zero. So dating needs
+/// midnight at the start of the flight date, it is below zero. So dating needs
 /// no calendar arithmetic. With the `jiff` or `time` feature, a timestamp
 /// converts to a `jiff::Timestamp` or a `time::UtcDateTime`, which gives the
 /// calendar date.
 ///
 /// # Dating
 ///
-/// The reader keeps a clock: the latest time of the [fixes](crate::BRecord)
-/// since the `DTE` header. It dates each timed record with these rules:
+/// The reader keeps the latest fix time: the highest time of the
+/// [fixes](crate::BRecord) since the last accepted `DTE` header. It dates each
+/// timed record with these rules:
 ///
 /// 1. A timed record before the first `DTE` header has no date. Its line is a
 ///    [`LineError`] with [`Violation::TimedRecordBeforeDate`].
-/// 2. Before the first fix after the `DTE` header, there is no clock. The
-///    record gets the `DTE` date and its time of day.
-/// 3. After that, the record lies within one day of the clock. A time of day
-///    that is at most [`rollover_after`] behind the clock is a step back. Any
+/// 2. Before the first fix after the `DTE` header, there is no latest fix time.
+///    The record gets the flight date and its time of day.
+/// 3. After that, the record lies within one day of the latest fix time. A time
+///    of day that is at most [`rollover_after`] behind it is a step back. Any
 ///    other time of day is a step forward. Both steps can cross midnight.
 /// 4. A step back that is larger than [`max_backward_time_step`] makes the
 ///    line a [`LineError`] with [`Violation::BackwardTimeStep`].
-/// 5. Only a fix moves the clock, and only forward. `E`, `F`, `K` and `N`
-///    records, and fixes that step back, leave the clock as it is.
+/// 5. Only a fix changes the latest fix time, and only to a later time. `E`,
+///    `F`, `K` and `N` records, and fixes that step back, leave it as it is.
 ///
 /// Only a fix can hold a [fraction of a second](Time). When a time has no
 /// fraction, or a fraction of zero, the reader ignores the fraction of the
-/// clock. So an `E` record at 12:00:00 is no step back from a fix at
+/// latest fix time. So an `E` record at 12:00:00 is no step back from a fix at
 /// 12:00:00.5. The timestamp of the `E` record is still 12:00:00.
 ///
 /// A `DTE` header with no fix since the last accepted `DTE` header must give
 /// the same date. Otherwise its line is a [`LineError`] with
 /// [`Violation::ConflictingDate`]. A `DTE` header after a fix starts a new
-/// flight with its date and no clock. The reader accepts such a header only
-/// with
+/// flight with its date and no latest fix time. The reader accepts such a
+/// header only with
 /// [`allow_headers_after_first_fix()`](crate::Policy::allow_headers_after_first_fix()).
 ///
 /// # Examples

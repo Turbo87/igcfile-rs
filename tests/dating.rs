@@ -144,7 +144,7 @@ fn a_step_back_of_more_than_rollover_after_starts_a_new_day() {
 #[test]
 fn steps_back_across_midnight_are_steps_back() {
     // After 00:00:02 on the next day, 23:59:57 is 5 seconds back on the day
-    // before, not a jump to a third day.
+    // before, not almost 24 hours ahead on that next day.
     let times = ["235958", "000002", "235957", "000003"];
     let input = [DTE, &times.map(fix).concat()].concat();
     let backward = Some(Violation::BackwardTimeStep);
@@ -287,8 +287,8 @@ fn only_fixes_move_the_clock() {
 
 #[test]
 fn satellites_are_dated_against_the_clock() {
-    // The first `F` record falls on the next day without moving the clock, so
-    // the second one is one second back from the last fix.
+    // The first `F` record falls on the next day but doesn't change the latest
+    // fix time, so the second one is one second behind that time.
     let input = [
         DTE,
         &fix("235959"),
@@ -314,8 +314,9 @@ fn max_backward_time_step_tolerates_steps_back_up_to_its_value() {
 
 #[test]
 fn rollover_after_caps_max_backward_time_step() {
-    // The clock stays at 12:00, so 10:00 is 2 hours back, more than
-    // `rollover_after`, and starts a new day.
+    // The latest fix time stays at 12:00, so 10:00 is 2 hours behind it. This
+    // is more than `rollover_after`, so the reader dates the fix on the next
+    // day.
     let input = [DTE, &fix("120000"), &fix("113000"), &fix("100000")].concat();
     let policy = Policy::strict()
         .max_backward_time_step(24 * HOUR)
