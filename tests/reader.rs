@@ -371,6 +371,8 @@ fn nonstandard_a_record_extra_data_violates_strict() {
     let extra_data = || violation(1, Some(b'A'), Violation::NonstandardARecordExtraData);
     assert_eq!(read_a("AXCSAAA-", Policy::strict()), [extra_data()]);
     assert_eq!(read_a("AXCSAAA-FLIGHT_2", Policy::strict()), [extra_data()]);
+    assert_eq!(read_a("AXCSAAA-C D-X1", Policy::strict()), [extra_data()]);
+    assert_eq!(read_a("AXCSAAA-FLIGHT:1", Policy::strict()), [extra_data()]);
 }
 
 #[test]
