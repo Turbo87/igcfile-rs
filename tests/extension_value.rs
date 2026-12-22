@@ -40,6 +40,7 @@ fn scales_depend_on_the_width() {
     assert_eq!(VerticalAcceleration::decode(b"011"), Some(1.1));
     assert_eq!(OutsideAirTemperature::decode(b"0215"), Some(21.5));
     assert_eq!(WindVelocity::decode(b"01250"), Some(12.5));
+    assert_eq!(WindVelocity::decode(b"012"), Some(12.0));
     assert_eq!(WindSpeed::decode(b"08193"), Some(81.93));
     assert_eq!(WindSpeed::decode(b"089"), Some(89.0));
 }
@@ -79,7 +80,6 @@ fn unlisted_widths_decode_to_none() {
     assert_eq!(SatellitesInUse::decode(b"009"), None);
     assert_eq!(GroundSpeed::decode(b"1234"), None);
     assert_eq!(OutsideAirTemperature::decode(b"021"), None);
-    assert_eq!(WindVelocity::decode(b"012"), None);
     assert_eq!(EngineNoiseLevel::decode(b""), None);
 }
 
@@ -157,6 +157,7 @@ fn decoded_values_encode_back_to_the_same_bytes() {
     assert_decoded_values_encode_back::<OutsideAirTemperature>(4);
     assert_decoded_values_encode_back::<WindDirection>(3);
     assert_decoded_values_encode_back::<WindVelocity>(5);
+    assert_decoded_values_encode_back::<WindVelocity>(3);
     assert_decoded_values_encode_back::<WindSpeed>(5);
     assert_decoded_values_encode_back::<WindSpeed>(3);
 }
