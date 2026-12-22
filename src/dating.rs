@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::date_time::NANOSECONDS_PER_DAY;
+use crate::date_time::{NANOSECONDS_PER_DAY, NANOSECONDS_PER_SECOND};
 use crate::{Date, LineErrorKind, Policy, Time, Timestamp, Violation};
 
 /// The state of a reader that dates timed records, as [`Timestamp`] describes.
@@ -52,17 +52,26 @@ impl Dating {
     /// that is up to `rollover_after` behind the clock steps back, and a step
     /// back above `max_backward_time_step` is a [`Violation::BackwardTimeStep`].
     /// Any other time of day steps forward. Both steps can cross midnight.
+    ///
+    /// For a time without a fraction of a second, this method ignores the
+    /// fraction of the clock. `E`, `F`, `K` and `N` records can't hold a
+    /// fraction, so they would otherwise step back from a fix in the same
+    /// second.
     pub(crate) fn date(&self, time: Time, policy: &Policy) -> Result<Timestamp, LineErrorKind> {
         let date = self
             .date
             .ok_or(LineErrorKind::Policy(Violation::TimedRecordBeforeDate))?;
+        let whole_seconds = time.nanosecond() == 0;
         let time = time.nanoseconds_since_midnight();
-        let Some(clock) = self.clock else {
+        let Some(mut clock) = self.clock else {
             return Ok(Timestamp {
                 date,
                 nanoseconds: time,
             });
         };
+        if whole_seconds {
+            clock -= clock.rem_euclid(NANOSECONDS_PER_SECOND);
+        }
         let rollover_after = nanoseconds(policy.rollover_after).min(NANOSECONDS_PER_DAY);
         // How far the time of day lies ahead of the clock, from zero to just
         // below one day. A time equal to the clock stays a step of zero even

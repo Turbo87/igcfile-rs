@@ -88,7 +88,8 @@ impl Policy {
     ///
     /// The reader reports a timed record up to 12 hours behind the latest fix time
     /// as a [`Violation::BackwardTimeStep`](crate::Violation::BackwardTimeStep). It
-    /// dates a record that lies further behind on the next day.
+    /// dates a record that lies further behind on the next day. The [dating
+    /// rules](crate::Timestamp#dating) explain when a record lies behind that time.
     pub const fn strict() -> Policy {
         Policy {
             allow_non_crlf_line_endings: false,
@@ -382,7 +383,8 @@ impl Policy {
     /// across midnight if needed. A larger step back, up to
     /// [`rollover_after()`](Policy::rollover_after), is a
     /// [`Violation::BackwardTimeStep`](crate::Violation::BackwardTimeStep). A
-    /// value above `rollover_after` acts like `rollover_after`.
+    /// value above `rollover_after` acts like `rollover_after`. The [dating
+    /// rules](crate::Timestamp#dating) explain when a record lies behind that time.
     ///
     /// [`Policy::strict()`] sets zero, and [`Policy::lenient()`] sets 12 hours.
     pub const fn max_backward_time_step(mut self, step: Duration) -> Policy {

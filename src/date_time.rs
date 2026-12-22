@@ -178,7 +178,7 @@ impl fmt::Debug for Time {
     }
 }
 
-const NANOSECONDS_PER_SECOND: i64 = 1_000_000_000;
+pub(crate) const NANOSECONDS_PER_SECOND: i64 = 1_000_000_000;
 /// The nanoseconds in one day of 24 hours without a leap second.
 pub(crate) const NANOSECONDS_PER_DAY: i64 = 24 * 60 * 60 * NANOSECONDS_PER_SECOND;
 
@@ -217,6 +217,11 @@ pub(crate) const NANOSECONDS_PER_DAY: i64 = 24 * 60 * 60 * NANOSECONDS_PER_SECON
 ///    line a [`LineError`] with [`Violation::BackwardTimeStep`].
 /// 5. Only a fix moves the clock, and only forward. `E`, `F`, `K` and `N`
 ///    records, and fixes that step back, leave the clock as it is.
+///
+/// Only a fix can hold a [fraction of a second](Time). When a time has no
+/// fraction, or a fraction of zero, the reader ignores the fraction of the
+/// clock. So an `E` record at 12:00:00 is no step back from a fix at
+/// 12:00:00.5. The timestamp of the `E` record is still 12:00:00.
 ///
 /// A `DTE` header with no fix since the last accepted `DTE` header must give
 /// the same date. Otherwise its line is a [`LineError`] with
