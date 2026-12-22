@@ -331,9 +331,12 @@ decimal_marker! {
 decimal_marker! {
     /// The wind speed ([TLC](crate::Tlc) `WVE`), in km/h.
     ///
-    /// The extension has 5 digits in hundredths of a km/h. The specification
-    /// also mentions a wind direction for `WVE`, but this type holds only the
-    /// speed. [`WindDirection`] holds the direction.
+    /// `WVE` is obsolete since the 3rd edition of the specification. Newer
+    /// flight recorders write `WSP`, which [`WindSpeed`] reads.
+    ///
+    /// The extension has 5 digits in hundredths of a km/h. Amendment list AL10
+    /// of the specification also mentions a wind direction for `WVE`, but this
+    /// type holds only the speed. [`WindDirection`] holds the direction.
     WindVelocity: WVE as f64,
     5 => Format::unsigned(100),
 }
@@ -341,13 +344,17 @@ decimal_marker! {
 decimal_marker! {
     /// The wind speed ([TLC](crate::Tlc) `WSP`), in km/h.
     ///
-    /// `WSP` is not in the specification. Some LXNAV and Naviter flight
-    /// recorders write it in `K` records instead of `WVE`, which
-    /// [`WindVelocity`] reads. [`WindDirection`] holds the direction.
+    /// The extension has 5 digits in hundredths of a km/h, or 3 digits in
+    /// whole km/h. [`WindDirection`] holds the direction. Older flight
+    /// recorders write the speed as `WVE`, which [`WindVelocity`] reads.
     ///
-    /// The extension has 5 digits in hundredths of a km/h, as LXNAV flight
-    /// recorders write it. Naviter flight recorders write 3 digits in a unit
-    /// that is not documented, so 3 digits decode to `None`.
+    /// Naviter flight recorders with firmware up to `3.11.0+3589` write wrong
+    /// 3-digit values. In real files, these values match hundredths of a km/h,
+    /// limited to `999`. This type still reads them as whole km/h, so a wind of
+    /// 6.83 km/h gives 683.0, and any wind from 9.99 km/h gives 999.0. Check the
+    /// [firmware version](crate::HValue::FirmwareVersion) before you use 3-digit
+    /// values of these flight recorders.
     WindSpeed: WSP as f64,
     5 => Format::unsigned(100),
+    3 => Format::unsigned(1),
 }
