@@ -11,14 +11,14 @@ use crate::{Date, InvalidRecord, LineErrorKind, Text, Tlc, Violation, WriteError
 /// before the first [fix](crate::BRecord). A header line looks like this:
 ///
 /// ```text
-/// HFPLTPILOTINCHARGE:John Doe
+/// HFPLTPILOT:John Doe
 /// ```
 ///
 /// - `F` is the [source](HSource) of the value.
 /// - `PLT` is the [TLC](crate::Tlc) of the header, which [`HValue::code()`]
 ///   returns.
-/// - `PILOTINCHARGE` is the [friendly name](HRecord::friendly_name), which
-///   ends at the first `:`.
+/// - `PILOT` is the [friendly name](HRecord::friendly_name), which ends at the
+///   first `:`.
 /// - `John Doe` is the [value](HValue).
 ///
 /// The [`Reader`](crate::Reader) parses the value of each known TLC into its
@@ -36,8 +36,8 @@ use crate::{Date, InvalidRecord, LineErrorKind, Text, Tlc, Violation, WriteError
 pub struct HRecord {
     /// The source of the header value.
     pub source: HSource,
-    /// The name between the TLC and the `:`, such as `PILOTINCHARGE` in
-    /// `HFPLTPILOTINCHARGE:John Doe`.
+    /// The name between the TLC and the `:`, such as `PILOT` in
+    /// `HFPLTPILOT:John Doe`.
     ///
     /// Without a friendly name, the reader reads the text before the first
     /// `:` of the value as the friendly name. So a value with a `:` needs a
@@ -211,9 +211,12 @@ pub enum HValue {
     GnssReceiver(Text),
     /// `PRS`, the sensor of the pressure altitude.
     PressureSensor(Text),
-    /// `FRS`, the security of the flight recorder.
+    /// `FRS`, the security of the flight recorder, which is OK or suspect.
     ///
-    /// The flight recorder writes this header when its security is suspect.
+    /// `HFFRSSECURITY OK` has no `:`, so this text holds `SECURITY OK`. In
+    /// `HFFRSSECURITY SUSPECT:reason`, the
+    /// [friendly name](HRecord::friendly_name) holds `SECURITY SUSPECT`, and
+    /// this text holds the reason.
     RecorderSecurity(Text),
     /// `MOP`, the means of propulsion sensor.
     PropulsionSensor(Text),

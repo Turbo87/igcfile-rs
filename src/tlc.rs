@@ -3,8 +3,8 @@ use std::fmt;
 /// A TLC (Three-Letter Code): a code of three characters that names a kind of
 /// data in an IGC file.
 ///
-/// The IGC specification lists the TLCs in its para A7. Several records use
-/// them:
+/// The IGC specification lists the TLCs in its section A.5. Several records
+/// use them:
 ///
 /// - An [`H` record](crate::HRecord) names its subject with a TLC, such as
 ///   `DTE` for the flight date in `HFDTE`.
@@ -82,9 +82,7 @@ impl Tlc {
     pub const GPS: Tlc = Tlc::new(*b"GPS");
     /// Pressure altitude sensor of the flight recorder.
     pub const PRS: Tlc = Tlc::new(*b"PRS");
-    /// Flight recorder security.
-    ///
-    /// The flight recorder writes this header when its security is suspect.
+    /// Flight recorder security, which is OK or suspect.
     pub const FRS: Tlc = Tlc::new(*b"FRS");
     /// Means of propulsion sensor, which shows when an engine runs.
     pub const MOP: Tlc = Tlc::new(*b"MOP");

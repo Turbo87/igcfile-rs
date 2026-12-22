@@ -8,8 +8,8 @@ use crate::{ExtensionRecord, Extensions, LineErrorKind, Time, WriteError};
 
 /// Data that the security signature doesn't cover, at one UTC time.
 ///
-/// The `N` record ("Data not signed by the security signature") holds a time
-/// and [extensions](crate::Extensions). The security signature of the
+/// The `N` record ("Unsigned data") holds a time and
+/// [extensions](crate::Extensions). The security signature of the
 /// [`G` record](crate::GRecord) doesn't cover `N` records. The last `M`
 /// record ([`Record::M`](crate::Record::M)) declares the
 /// [extension layout](crate::ExtensionRecord). An `N` record line looks like

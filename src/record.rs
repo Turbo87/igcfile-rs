@@ -82,8 +82,8 @@ pub enum Record {
     /// File header: one value about the flight, the crew, the glider or the
     /// flight recorder.
     H(HRecord),
-    /// Additions to the fix (`B`) record: the extension layout of the `B`
-    /// records that follow. An `X` record after it adds more extensions.
+    /// Additions to the `B` record: the extension layout of the `B` records
+    /// that follow. An `X` record after it adds more extensions.
     ///
     /// The [`Extensions`] of each `B` record that follows hold a clone of this
     /// [`Arc`], so all of them share one layout. After an
@@ -92,21 +92,21 @@ pub enum Record {
     /// Additions to the `K` record: the extension layout of the `K` records
     /// that follow.
     J(Arc<ExtensionRecord>),
-    /// Data needed less frequently than fixes: the time and the extensions
-    /// that the last `J` record declares.
+    /// Additional data: the time and the extensions that the last `J` record
+    /// declares.
     K(KRecord),
-    /// Log book/comments: a comment, or data that the specification does not
+    /// Logbook/comments: a comment, or data that the specification does not
     /// define.
     L(LRecord),
     /// Additions to the `N` record: the extension layout of the `N` records
     /// that follow.
     M(Arc<ExtensionRecord>),
-    /// Data not signed by the security signature: the time and the extensions
-    /// that the last `M` record declares.
+    /// Unsigned data: the time and the extensions that the last `M` record
+    /// declares, which the security signature doesn't cover.
     N(NRecord),
-    /// Additions to the fix (`B`) record (extended): the extension layout of
-    /// the `B` records that follow, when the 2-digit byte positions of an `I`
-    /// record aren't enough.
+    /// Additions to the `B` record (extended): the extension layout of the `B`
+    /// records that follow, when the 2-digit byte positions of an `I` record
+    /// aren't enough.
     ///
     /// The 3rd edition of the specification (V3.0) added this record. Its line
     /// declares only the extensions that the `I` record before it doesn't
