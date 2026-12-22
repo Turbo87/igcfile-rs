@@ -354,6 +354,30 @@ fn headers_after_the_first_fix_violate_strict() {
 }
 
 #[test]
+fn fixes_after_a_g_record() {
+    // The event steps back from the fixes after the `G` records, but not from the
+    // fix before them.
+    let input = [
+        DTE,
+        &fix("100000"),
+        "GABCDEF\r\n",
+        "GABCDEF\r\n",
+        "LXXXtext\r\n",
+        &fix("110000"),
+        &fix("110001"),
+        &event("100001"),
+    ]
+    .concat();
+    let backward = Some(Violation::BackwardTimeStep);
+    let violations = violations(&input, Policy::strict());
+    assert_eq!(violations[..5], [None; 5]);
+    assert_eq!(violations[5..], [None, None, backward]);
+    let timestamps = timestamps(&input, Policy::lenient());
+    let times = [(11, 0, 0), (11, 0, 1), (10, 0, 1)];
+    assert_eq!(timestamps[5..], times.map(|time| Some(at(0, time))));
+}
+
+#[test]
 fn dte_lines_after_the_first_fix_reset_the_date_and_the_clock() {
     let input = [DTE, &fix("100000"), "HFDTE200624\r\n", &fix("090000")].concat();
     let policy = Policy::strict().allow_headers_after_first_fix(true);
