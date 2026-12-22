@@ -19,9 +19,10 @@ pub use record::{
     ExtensionRecord, ExtensionValue, Extensions, ExtensionsBuilder, FRecord, FixAccuracy,
     FlightDate, GRecord, GroundSpeed, HRecord, HSource, HValue, InvalidExtensionField,
     InvalidExtensionRecord, InvalidExtensionValue, InvalidExtensions, KRecord, LRecord,
-    MissingExtensionValue, NRecord, OutsideAirTemperature, Record, SatellitesInUse,
-    TaskDeclaration, TaskPoint, TotalEnergyVario, TrueAirspeed, TrueTrack, VerticalAcceleration,
-    WindDirection, WindSpeed, WindVelocity, split_altitude, split_latitude, split_longitude,
+    MissingExtensionValue, NRecord, OutsideAirTemperature, PropulsionLevel, Record,
+    SatellitesInUse, TaskDeclaration, TaskPoint, TotalEnergyVario, TrueAirspeed, TrueTrack,
+    VerticalAcceleration, WindDirection, WindSpeed, WindVelocity, split_altitude, split_latitude,
+    split_longitude,
 };
 pub use text::{InvalidText, Text};
 pub use tlc::{InvalidTlc, Tlc};

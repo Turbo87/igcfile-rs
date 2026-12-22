@@ -27,8 +27,8 @@ pub use extension::{
     EngineNoiseLevel, ExtensionEntry, ExtensionRecord, ExtensionValue, Extensions,
     ExtensionsBuilder, FixAccuracy, GroundSpeed, InvalidExtensionField, InvalidExtensionRecord,
     InvalidExtensionValue, InvalidExtensions, MissingExtensionValue, OutsideAirTemperature,
-    SatellitesInUse, TotalEnergyVario, TrueAirspeed, TrueTrack, VerticalAcceleration,
-    WindDirection, WindSpeed, WindVelocity,
+    PropulsionLevel, SatellitesInUse, TotalEnergyVario, TrueAirspeed, TrueTrack,
+    VerticalAcceleration, WindDirection, WindSpeed, WindVelocity,
 };
 pub use f::FRecord;
 pub use g::GRecord;
