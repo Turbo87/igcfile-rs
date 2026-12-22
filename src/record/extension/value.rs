@@ -321,7 +321,9 @@ decimal_marker! {
 decimal_marker! {
     /// The wind direction ([TLC](crate::Tlc) `WDI`), in degrees.
     ///
-    /// It is the direction that the wind blows from.
+    /// It is the direction that the wind blows from. Some Zander flight
+    /// recorders also write 0 for a head wind and 180 for a tail wind, as
+    /// [`WindVelocity`] describes.
     ///
     /// The extension has 3 digits in whole degrees.
     WindDirection: WDI as u16,
@@ -338,6 +340,10 @@ decimal_marker! {
     /// whole km/h. Amendment list AL10 of the specification also mentions a
     /// wind direction for `WVE`, but this type holds only the speed.
     /// [`WindDirection`] holds the direction.
+    ///
+    /// Zander flight recorders write 3 digits. Some of them record only the wind
+    /// along the flight path in straight flight. The direction is then 0 for a
+    /// head wind or 180 for a tail wind, and not a compass direction.
     WindVelocity: WVE as f64,
     5 => Format::unsigned(100),
     3 => Format::unsigned(1),
