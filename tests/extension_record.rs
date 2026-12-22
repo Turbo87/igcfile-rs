@@ -72,17 +72,6 @@ fn both_reject_ranges_that_overlap_or_are_out_of_order() {
 }
 
 #[test]
-fn both_reject_more_entries_than_the_count_field_holds() {
-    // The count field of an `I`, `J` or `M` record has 2 digits. The TLCs
-    // `A00` to `A99` keep the 100 entries distinct.
-    let code = |index: u8| Tlc::try_from([b'A', b'0' + index / 10, b'0' + index % 10]).unwrap();
-    let entries = (0..100).map(|index| entry(code(index), index.into(), 1));
-    let entries: Vec<_> = entries.collect();
-    assert_both_reject(&entries, InvalidExtensionRecord::TooManyEntries);
-    assert!(ExtensionRecord::new(entries[..99].iter().copied()).is_ok());
-}
-
-#[test]
 fn contiguous_places_entries_back_to_back() {
     let record = ExtensionRecord::contiguous([(Tlc::FXA, 3), (Tlc::TAS, 5), (Tlc::ENL, 3)]);
     let entries = [

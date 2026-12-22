@@ -526,6 +526,23 @@ fn rejects_layouts_with_byte_positions_above_999() {
     }
 }
 
+#[test]
+fn rejects_i_j_and_m_records_with_more_than_99_extensions() {
+    // Their count field has 2 digits. The TLCs `A00` to `A99` are distinct.
+    let layout = |count| {
+        let code = |index: u8| Tlc::new([b'A', b'0' + index / 10, b'0' + index % 10]);
+        let entries = (0..count).map(|index| (code(index), 1));
+        Arc::new(ExtensionRecord::contiguous(entries).unwrap())
+    };
+    let count = InvalidRecord::ExtensionCount;
+    let records: [fn(_) -> _; 3] = [Record::I, Record::J, Record::M];
+    for record in records {
+        assert_eq!(write(&record(layout(99)))[1..3], *b"99");
+        let rejected = rejection(&record(layout(100)));
+        assert_matches!(rejected, WriteError::Invalid(error) if error == count);
+    }
+}
+
 fn extended_b_record(extensions: Extensions) -> Record {
     Record::B(BRecord {
         extensions,

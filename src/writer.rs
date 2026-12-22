@@ -163,6 +163,10 @@ pub enum InvalidRecord {
     /// A CR or LF there would end the line early.
     #[error("the raw bytes of the record hold a byte below 0x20")]
     ControlBytes,
+    /// An `I`, `J` or `M` record declares more than 99 extensions, which its
+    /// 2-digit count can't hold.
+    #[error("the record declares more than 99 extensions")]
+    ExtensionCount,
     /// An `I`, `J` or `M` record has a byte position above 999.
     ///
     /// The specification gives a position 2 digits. The writer uses 3 digits

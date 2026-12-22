@@ -19,8 +19,8 @@ pub use value::{
     VerticalAcceleration, WindDirection, WindSpeed, WindVelocity,
 };
 
-/// The most entries of an extension layout, because the count field of an
-/// `I`, `J` or `M` record has 2 digits.
+/// The most extensions of an `I`, `J` or `M` record, whose count field has 2
+/// digits.
 const MAX_ENTRIES: usize = 99;
 
 /// The byte where the extensions of a `K` or `N` record start, after the
@@ -90,11 +90,13 @@ const MAX_BYTE_POSITION: usize = 999;
 /// [`ExtensionRecord::new_lenient()`] and the
 /// [`Policy`](crate::Policy) of a [`Reader`](crate::Reader) can accept them.
 ///
-/// A layout has at most 99 extensions, because the count has 2 digits. A byte
-/// position above 99 has 3 digits in the file. The [`Writer`](crate::Writer)
-/// writes it like that, and the reader accepts it only when
+/// A byte position above 99 has 3 digits in the file. The
+/// [`Writer`](crate::Writer) writes it like that, and the reader accepts it
+/// only when
 /// [`Policy::allow_three_digit_byte_positions()`](crate::Policy::allow_three_digit_byte_positions)
-/// allows it. The writer rejects a layout with a byte position above 999.
+/// allows it. The writer rejects a layout with a byte position above 999. It
+/// also rejects a layout with more than 99 extensions, because the count has 2
+/// digits.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct ExtensionRecord {
     /// The entries in ascending order of offset, with no overlap.
@@ -152,10 +154,6 @@ pub enum InvalidExtensionRecord {
     /// Only [`ExtensionRecord::new()`] returns it.
     #[error("the extension code is declared twice")]
     DuplicateCode,
-    /// There are more than 99 entries, which the 2-digit count of an `I`, `J`
-    /// or `M` record cannot hold.
-    #[error("the extensions are more than the 99 that the count field holds")]
-    TooManyEntries,
     /// An entry of [`ExtensionRecord::contiguous()`] starts after offset 65535,
     /// which [`ExtensionEntry::offset`] cannot hold.
     #[error("the extension starts beyond offset 65535")]
@@ -287,7 +285,6 @@ impl ExtensionRecord {
     ///
     /// # Errors
     ///
-    /// - [`InvalidExtensionRecord::TooManyEntries`] for more than 99 entries.
     /// - [`InvalidExtensionRecord::EmptyRange`] when an entry has a width of 0.
     /// - [`InvalidExtensionRecord::Overlap`] when an entry starts before the
     ///   end of the entry before it.
@@ -295,9 +292,6 @@ impl ExtensionRecord {
         entries: impl IntoIterator<Item = ExtensionEntry>,
     ) -> Result<ExtensionRecord, InvalidExtensionRecord> {
         let entries: Vec<_> = entries.into_iter().collect();
-        if entries.len() > MAX_ENTRIES {
-            return Err(InvalidExtensionRecord::TooManyEntries);
-        }
         if entries.iter().any(|entry| entry.width == 0) {
             return Err(InvalidExtensionRecord::EmptyRange);
         }
@@ -387,14 +381,18 @@ impl ExtensionRecord {
     /// that the layout applies to, counted from 1 at the record letter. A
     /// position above 99 gets 3 digits.
     ///
-    /// Returns [`InvalidRecord::BytePosition`] before it writes anything when a
-    /// position is above 999.
+    /// Returns [`InvalidRecord::ExtensionCount`] for more than 99 entries and
+    /// [`InvalidRecord::BytePosition`] for a position above 999, before it
+    /// writes anything.
     pub(crate) fn write(
         &self,
         out: &mut impl io::Write,
         letter: u8,
         first_byte: u16,
     ) -> Result<(), WriteError> {
+        if self.entries.len() > MAX_ENTRIES {
+            return Err(InvalidRecord::ExtensionCount.into());
+        }
         if usize::from(first_byte) + self.length - 1 > MAX_BYTE_POSITION {
             return Err(InvalidRecord::BytePosition.into());
         }

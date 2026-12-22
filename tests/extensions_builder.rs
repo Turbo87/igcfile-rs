@@ -135,3 +135,25 @@ fn a_failed_set_leaves_the_code_unset() {
         Err(MissingExtensionValue { code: Tlc::FXA })
     );
 }
+
+#[test]
+fn builds_extensions_for_more_than_128_entries() {
+    // The TLCs `A00` to `B99` are distinct.
+    let code = |index: u8| {
+        let (letter, digits) = (b'A' + index / 100, index % 100);
+        Tlc::new([letter, b'0' + digits / 10, b'0' + digits % 10])
+    };
+    let entries: Vec<_> = (0..200).map(|index| (code(index), 1)).collect();
+    let mut builder = Extensions::builder(layout(&entries));
+    for (code, _) in entries {
+        builder.set_bytes(code, b"1").unwrap();
+    }
+    let last = Tlc::new(*b"B99");
+    let width = Err(InvalidExtensionField::WidthMismatch);
+    assert_eq!(builder.set_bytes(last, b"12"), width);
+    assert_eq!(builder.build(), Err(MissingExtensionValue { code: last }));
+    builder.set_bytes(last, b"2").unwrap();
+    let extensions = builder.build().unwrap();
+    assert_eq!(extensions.get_bytes(Tlc::new(*b"B98")), Some(&b"1"[..]));
+    assert_eq!(extensions.get_bytes(last), Some(&b"2"[..]));
+}
