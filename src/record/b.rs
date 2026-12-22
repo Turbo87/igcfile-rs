@@ -225,15 +225,15 @@ impl BRecord {
     pub(crate) fn write(&self, out: &mut impl io::Write) -> Result<(), WriteError> {
         check_time(self.time)?;
         let position = Position::check(self.latitude, self.longitude)?;
-        if self.pressure_altitude < MIN_ALTITUDE || self.gnss_altitude < MIN_ALTITUDE {
-            return Err(InvalidRecord::Altitude.into());
-        }
+        let pressure_altitude = altitude_field(self.pressure_altitude)?;
+        let gnss_altitude = altitude_field(self.gnss_altitude)?;
         out.write_all(b"B")?;
         write_time(out, self.time)?;
         position.write(out)?;
-        let validity = if self.valid { 'A' } else { 'V' };
-        let (pressure, gnss) = (self.pressure_altitude, self.gnss_altitude);
-        write!(out, "{validity}{pressure:05}{gnss:05}")?;
+        let validity = if self.valid { b'A' } else { b'V' };
+        out.write_all(&[validity])?;
+        out.write_all(&pressure_altitude)?;
+        out.write_all(&gnss_altitude)?;
         Ok(out.write_all(self.extensions.as_bytes())?)
     }
 }
@@ -331,15 +331,21 @@ fn split_coordinate<const N: usize>(degrees: f64) -> (f64, [u8; N]) {
         return (degrees, [b'0'; N]);
     }
     let units = units as u64;
-    let mut rest = units % scale;
-    let mut digits = [b'0'; N];
-    for digit in digits.iter_mut().rev() {
-        *digit = b'0' + (rest % 10) as u8;
-        rest /= 10;
-    }
+    let digits = ascii_digits(units);
     let thousandths = (units / scale) as f64;
     let degrees_without_digits = thousandths / f64::from(THOUSANDTHS_PER_DEGREE);
     (degrees_without_digits.copysign(degrees), digits)
+}
+
+/// Returns the last `N` decimal digits of `number` as ASCII bytes, with leading
+/// zeros.
+fn ascii_digits<const N: usize>(mut number: u64) -> [u8; N] {
+    let mut digits = [b'0'; N];
+    for digit in digits.iter_mut().rev() {
+        *digit = b'0' + (number % 10) as u8;
+        number /= 10;
+    }
+    digits
 }
 
 /// Adds `digits` to `degrees` as more digits of the minutes after the
@@ -525,6 +531,20 @@ fn coordinate(
 fn altitude(digits: &[u8], negative: bool) -> Option<i16> {
     let metres = i16::try_from(value(digits)).ok()?;
     Some(if negative { -metres } else { metres })
+}
+
+/// Returns the 5-byte field of an altitude in metres.
+///
+/// An altitude below -9999 is [`InvalidRecord::Altitude`].
+fn altitude_field(metres: i16) -> Result<[u8; 5], InvalidRecord> {
+    if metres < MIN_ALTITUDE {
+        return Err(InvalidRecord::Altitude);
+    }
+    let mut field = ascii_digits(metres.unsigned_abs().into());
+    if metres < 0 {
+        field[0] = b'-';
+    }
+    Ok(field)
 }
 
 /// Rounds the absolute value of `degrees` once to thousandths of a minute.
