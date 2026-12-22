@@ -80,11 +80,18 @@ fn lad_lod_and_tds_values_are_all_digits_or_all_unavailable() {
 }
 
 #[test]
-fn dag_and_dap_values_are_any_bytes() {
-    let entries = [(Tlc::new(*b"DAG"), 2), (Tlc::new(*b"DAP"), 1)];
+fn dag_and_dap_values_are_all_digits_or_all_unavailable() {
+    let entries = [(Tlc::DAG, 2), (Tlc::DAP, 1)];
     let layout = Arc::new(ExtensionRecord::contiguous(entries).unwrap());
+    let invalid = Err(InvalidExtensions::InvalidDigits);
     for bytes in [&b"4?1"[..], b"-1?", b"45a"] {
-        assert!(Extensions::new(layout.clone(), bytes).is_ok());
+        assert_eq!(Extensions::new(layout.clone(), bytes), invalid);
+        assert_eq!(Extensions::new_lenient(layout.clone(), bytes), invalid);
+    }
+    for bytes in [&b"451"[..], b"??1", b"45?"] {
+        let extensions = Extensions::new(layout.clone(), bytes).unwrap();
+        assert_eq!(extensions.get_bytes(Tlc::DAG), Some(&bytes[..2]));
+        assert_eq!(extensions.get_bytes(Tlc::DAP), Some(&bytes[2..]));
     }
 }
 

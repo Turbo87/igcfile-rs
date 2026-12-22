@@ -73,8 +73,9 @@ pub enum InvalidExtensionField {
     /// The bytes hold a control byte, below 0x20, which would break the line.
     #[error("the value holds a byte below 0x20")]
     ControlByte,
-    /// A `LAD`, `LOD` or `TDS` value is neither all digits nor all `?`.
-    #[error("a LAD, LOD or TDS value is neither all digits nor all `?`")]
+    /// A `LAD`, `LOD`, `TDS`, `DAG` or `DAP` value is neither all digits nor
+    /// all `?`.
+    #[error("a LAD, LOD, TDS, DAG or DAP value is neither all digits nor all `?`")]
     InvalidDigits,
     /// The typed value does not fit the extension.
     #[error(transparent)]
@@ -134,8 +135,9 @@ impl ExtensionsBuilder {
     ///   the declared width.
     /// - [`InvalidExtensionField::ControlByte`] when `bytes` holds a byte below
     ///   0x20.
-    /// - [`InvalidExtensionField::InvalidDigits`] when the TLC is `LAD`, `LOD`
-    ///   or `TDS` and `bytes` is neither all digits nor all `?`.
+    /// - [`InvalidExtensionField::InvalidDigits`] when the TLC is `LAD`,
+    ///   `LOD`, `TDS`, `DAG` or `DAP` and `bytes` is neither all digits nor all
+    ///   `?`.
     pub fn set_bytes(&mut self, code: Tlc, bytes: &[u8]) -> Result<(), InvalidExtensionField> {
         self.set_fields(code, |field| {
             if field.len() != bytes.len() {

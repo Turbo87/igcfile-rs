@@ -6,7 +6,7 @@ use igcfile::{
     ARecord, AltitudeDatum, BRecord, CRecord, DRecord, Date, ERecord, ExtensionEntry,
     ExtensionRecord, Extensions, FRecord, FlightDate, GRecord, HRecord, HSource, HValue,
     InvalidRecord, KRecord, LRecord, NRecord, Record, TaskDeclaration, TaskPoint, Text, Time, Tlc,
-    WriteError, Writer, split_latitude, split_longitude,
+    WriteError, Writer, split_altitude, split_latitude, split_longitude,
 };
 
 fn a_record(
@@ -813,6 +813,26 @@ fn rejects_k_records_with_a_fraction_of_a_second() {
     let fraction = InvalidRecord::FractionalSecond;
     let rejected = rejection(&k_record(time, Extensions::default()));
     assert_matches!(rejected, WriteError::Invalid(error) if error == fraction);
+}
+
+#[test]
+fn writes_dap_and_dag_digits_from_the_extensions() {
+    let entries = [(Tlc::DAP, 1), (Tlc::DAG, 2)];
+    let layout = Arc::new(ExtensionRecord::contiguous(entries).unwrap());
+    let (pressure_altitude, dap) = split_altitude::<1>(-0.5);
+    let (gnss_altitude, dag) = split_altitude::<2>(558.25);
+    let extensions = Extensions::new(layout.clone(), [&dap[..], &dag].concat()).unwrap();
+    let mut writer = Writer::new(Vec::new());
+    writer.write(&Record::I(layout)).unwrap();
+    let record = BRecord {
+        pressure_altitude,
+        gnss_altitude,
+        extensions,
+        ..b_record(0.0, 0.0)
+    };
+    writer.write(&Record::B(record)).unwrap();
+    let lines = b"I023636DAP3738DAG\r\nB1101350000000N00000000EA-000000558525\r\n";
+    assert_eq!(writer.into_inner(), lines);
 }
 
 #[test]

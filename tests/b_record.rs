@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
-use igcfile::{BRecord, ExtensionRecord, Extensions, Time, Tlc, split_latitude, split_longitude};
+use igcfile::{
+    BRecord, ExtensionRecord, Extensions, Time, Tlc, split_altitude, split_latitude,
+    split_longitude,
+};
 
 /// 52°06.343' N, a whole number of thousandths of a minute.
 const LATITUDE: f64 = (52.0 * 60_000.0 + 6_343.0) / 60_000.0;
@@ -51,6 +54,27 @@ fn lat_and_lon_keep_the_hemisphere_of_a_zero_coordinate() {
 }
 
 #[test]
+fn altitudes_add_the_dap_and_dag_digits_to_the_metres() {
+    // The specification doesn't limit the number of digits.
+    let entries = [(Tlc::DAG, 12), (Tlc::FXA, 3), (Tlc::DAP, 1)];
+    let record = fix(0.0, 0.0, extensions(&entries, b"2500000000000127"));
+    assert_close(record.pressure_altitude(), 587.7);
+    assert_close(record.gnss_altitude(), 558.25);
+}
+
+#[test]
+fn altitudes_keep_the_sign_of_a_negative_altitude() {
+    let entries = [(Tlc::DAP, 1), (Tlc::DAG, 2)];
+    let record = BRecord {
+        pressure_altitude: -0.0,
+        gnss_altitude: -12.0,
+        ..fix(0.0, 0.0, extensions(&entries, b"525"))
+    };
+    assert_close(record.pressure_altitude(), -0.5);
+    assert_close(record.gnss_altitude(), -12.25);
+}
+
+#[test]
 fn time_takes_the_fraction_of_the_second_from_tds() {
     let time = Time::new(11, 1, 35).unwrap();
     for (bytes, nanosecond) in [
@@ -69,22 +93,25 @@ fn time_takes_the_fraction_of_the_second_from_tds() {
 }
 
 #[test]
-fn lat_lon_and_time_return_the_fields_without_their_extensions() {
+fn lat_lon_time_and_altitudes_return_the_fields_without_their_extensions() {
     let time = Time::new(11, 1, 35).unwrap();
-    let entries = [(Tlc::LAD, 1), (Tlc::LOD, 1), (Tlc::TDS, 1)];
+    let codes = [Tlc::LAD, Tlc::LOD, Tlc::TDS, Tlc::DAP, Tlc::DAG];
+    let entries = codes.map(|code| (code, 1));
     for extensions in [
         Extensions::default(),
         extensions(&[(Tlc::FXA, 3)], b"123"),
         // A length that differs from the layout hides every extension.
-        extensions(&entries, b"12"),
         extensions(&entries, b"1234"),
+        extensions(&entries, b"123456"),
         // `?` bytes mean that the digits are not available.
-        extensions(&entries, b"???"),
+        extensions(&entries, b"?????"),
     ] {
         let record = fix(LATITUDE, LONGITUDE, extensions);
         assert_eq!(record.lat(), LATITUDE);
         assert_eq!(record.lon(), LONGITUDE);
         assert_eq!(record.time(), time);
+        assert_eq!(record.pressure_altitude(), 587.0);
+        assert_eq!(record.gnss_altitude(), 558.0);
     }
 }
 
@@ -119,4 +146,30 @@ fn split_latitude_and_longitude_return_values_too_large_to_split() {
         large.map(split_longitude::<1>),
         large.map(|value| (value, *b"0"))
     );
+}
+
+#[test]
+fn split_altitude_separates_the_decimals_from_the_metres() {
+    assert_eq!(split_altitude::<2>(587.25), (587.0, *b"25"));
+    assert_eq!(split_altitude::<0>(-12.5), (-13.0, []));
+    for (metres, expected) in [(-0.5, *b"5"), (-0.0, *b"0")] {
+        let (altitude, digits) = split_altitude(metres);
+        assert_eq!((altitude, digits), (-0.0, expected));
+        assert!(altitude.is_sign_negative());
+    }
+}
+
+#[test]
+fn split_altitude_rounds_once_over_all_digits() {
+    assert_eq!(split_altitude::<2>(999.996), (1000.0, *b"00"));
+    assert_eq!(split_altitude::<1>(587.449), (587.0, *b"4"));
+}
+
+#[test]
+fn split_altitude_returns_values_too_large_to_split() {
+    let (altitude, digits) = split_altitude::<3>(f64::NAN);
+    assert!(altitude.is_nan());
+    assert_eq!(digits, *b"000");
+    let infinity = f32::NEG_INFINITY;
+    assert_eq!(split_altitude::<1>(f64::NEG_INFINITY), (infinity, *b"0"));
 }

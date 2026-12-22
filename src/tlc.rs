@@ -106,6 +106,14 @@ impl Tlc {
     ///
     /// See [`BRecord::time()`](crate::BRecord::time).
     pub const TDS: Tlc = Tlc::new(*b"TDS");
+    /// Decimals of the GNSS altitude, after the whole metres in the fix.
+    ///
+    /// See [`BRecord::gnss_altitude()`](crate::BRecord::gnss_altitude).
+    pub const DAG: Tlc = Tlc::new(*b"DAG");
+    /// Decimals of the pressure altitude, after the whole metres in the fix.
+    ///
+    /// See [`BRecord::pressure_altitude()`](crate::BRecord::pressure_altitude).
+    pub const DAP: Tlc = Tlc::new(*b"DAP");
     /// Engine noise level.
     ///
     /// See [`EngineNoiseLevel`](crate::EngineNoiseLevel).

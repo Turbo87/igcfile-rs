@@ -7,11 +7,11 @@ use igcfile::{
 };
 use proptest::prelude::*;
 
-/// TLCs that a typed value reads or that add digits to a fix (`LAD`, `LOD`
-/// and `TDS`), and `SIU`, which the crate does not interpret.
-const CODES: [&[u8; 3]; 14] = [
+/// TLCs that a typed value reads or that add digits to a fix (`LAD`, `LOD`,
+/// `TDS`, `DAG` and `DAP`), and `SIU`, which the crate does not interpret.
+const CODES: [&[u8; 3]; 16] = [
     b"FXA", b"ENL", b"GSP", b"TRT", b"TAS", b"VAT", b"ACZ", b"OAT", b"WDI", b"WVE", b"LAD", b"LOD",
-    b"TDS", b"SIU",
+    b"TDS", b"DAG", b"DAP", b"SIU",
 ];
 
 /// A byte that is mostly a digit, letter or sign of an IGC field, and rarely
@@ -156,6 +156,7 @@ fn read(bytes: Vec<u8>) {
             let extensions = match &line.record {
                 Record::B(fix) => {
                     let _ = (fix.lat(), fix.lon(), fix.time());
+                    let _ = (fix.pressure_altitude(), fix.gnss_altitude());
                     &fix.extensions
                 }
                 Record::K(data) => &data.extensions,
