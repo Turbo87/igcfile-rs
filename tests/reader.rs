@@ -783,6 +783,7 @@ fn reads_time_zone_offsets_in_minutes() {
     assert_h_value("HFTZNTIMEZONE:10.50", name, HValue::TimeZoneOffset(630));
     assert_h_value("HFTZNTIMEZONE:5.75", name, HValue::TimeZoneOffset(345));
     assert_h_value("HFTZNTIMEZONE:-0.0", name, HValue::TimeZoneOffset(0));
+    assert_h_value("HFTZNTIMEZONE:546", name, HValue::TimeZoneOffset(32760));
 }
 
 #[test]
@@ -808,16 +809,11 @@ fn reads_altitude_datums() {
 fn unparsable_known_headers_violate_strict() {
     let input = b"HFDTE320524\r\nHFDTE0105\r\nHFDTE010524,\r\nHFDTE010524,123\r\n\
         HFTZN1.234\r\nHFTZN0.01\r\nHFTZN0.1\r\nHFTZN2.\r\nHFTZN+2\r\n\
+        HFTZN547\r\nHFTZN715828\r\nHFTZN21474836.75\r\n\
         HFFXA03X\r\nHFFXA\r\nHFFXA70000\r\n";
     let unparsable = |number| violation(number, Some(b'H'), Violation::UnparsableKnownHeader);
-    let unparsable: Vec<_> = (1..=12).map(unparsable).collect();
+    let unparsable: Vec<_> = (1..=15).map(unparsable).collect();
     assert_eq!(read(input, Policy::strict()), unparsable);
-}
-
-#[test]
-#[should_panic = "attempt to multiply with overflow"]
-fn huge_time_zone_offsets_overflow() {
-    read(b"HFTZN715828\r\n", Policy::strict());
 }
 
 #[test]
