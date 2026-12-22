@@ -1137,6 +1137,9 @@ fn three_digit_byte_positions_violate_strict() {
         (Tlc::new(*b"GHI"), 65, 3),
     ];
     assert_eq!(read(input, Policy::lenient()), [i_line(1, &entries)]);
+    // Byte 99 is the last position with 2 digits.
+    let last = i_line(1, &[(Tlc::new(*b"ABC"), 0, 64)]);
+    assert_eq!(read(b"I013699ABC\r\n", Policy::strict()), [last]);
 }
 
 #[test]

@@ -357,17 +357,26 @@ impl ExtensionRecord {
         // The length of the ranges tells how many positions have 3 digits, so
         // trailing spaces would make the record unreadable.
         let bytes = bytes.trim_ascii_end();
-        let (count, rest) = bytes.split_at_checked(2).ok_or(LineErrorKind::Malformed)?;
-        let count: usize = number(count).ok_or(LineErrorKind::Malformed)?;
-        let entries = parse_entries(rest, count, first_byte).ok_or(LineErrorKind::Malformed)?;
-        let length = entries.last().map_or(0, ExtensionEntry::end);
-        let three_digits = usize::from(first_byte) + length - 1 > 99;
+        let entries = parse_entries(bytes, first_byte).ok_or(LineErrorKind::Malformed)?;
+        let record = ExtensionRecord::from_parsed(entries, policy)?;
+        let three_digits = usize::from(first_byte) + record.length - 1 > 99;
+        if three_digits && !policy.allow_three_digit_byte_positions {
+            let violation = Violation::ThreeDigitBytePositions;
+            return Err(LineErrorKind::Policy(violation));
+        }
+        Ok(record)
+    }
+
+    /// Creates the layout of a parsed record, with the gaps and duplicate TLCs
+    /// that the policy allows.
+    fn from_parsed(
+        entries: Vec<ExtensionEntry>,
+        policy: ExtensionRecordParsePolicy,
+    ) -> Result<Self, LineErrorKind> {
         let violation = if has_gaps(&entries) && !policy.allow_gaps {
             Violation::ExtensionGaps
         } else if has_duplicate_codes(&entries) && !policy.allow_duplicate_codes {
             Violation::DuplicateExtensionCodes
-        } else if three_digits && !policy.allow_three_digit_byte_positions {
-            Violation::ThreeDigitBytePositions
         } else {
             return ExtensionRecord::new_lenient(entries).map_err(|_| LineErrorKind::Malformed);
         };
@@ -393,18 +402,7 @@ impl ExtensionRecord {
         if self.entries.len() > MAX_ENTRIES {
             return Err(InvalidRecord::ExtensionCount.into());
         }
-        if usize::from(first_byte) + self.length - 1 > MAX_BYTE_POSITION {
-            return Err(InvalidRecord::BytePosition.into());
-        }
-        out.write_all(&[letter])?;
-        write!(out, "{:02}", self.entries.len())?;
-        for entry in &self.entries {
-            let start = first_byte + entry.offset;
-            let end = start + entry.width - 1;
-            write!(out, "{start:02}{end:02}")?;
-            out.write_all(entry.code.as_bytes())?;
-        }
-        Ok(())
+        write_entries(out, letter, &self.entries, first_byte, 2)
     }
 }
 
@@ -600,7 +598,7 @@ fn has_duplicate_codes(entries: &[ExtensionEntry]) -> bool {
     !entries.iter().all(|entry| codes.insert(entry.code))
 }
 
-/// Parses the `count` ranges of an `I`, `J` or `M` record into entries.
+/// Parses the count and the ranges of an `I`, `J` or `M` record into entries.
 ///
 /// `first_byte` is the position of offset 0, counted from 1 at the record
 /// letter. Returns `None` when the ranges do not fit the length of `bytes`,
@@ -611,50 +609,85 @@ fn has_duplicate_codes(entries: &[ExtensionEntry]) -> bool {
 /// range takes 7 bytes with 2-digit positions and one more byte for each
 /// 3-digit position. So the length of `bytes` tells how many positions have 3
 /// digits. The positions ascend, so these are the last ones.
-fn parse_entries(mut bytes: &[u8], count: usize, first_byte: u16) -> Option<Vec<ExtensionEntry>> {
-    let three_digits = bytes.len().checked_sub(7 * count)?;
+fn parse_entries(bytes: &[u8], first_byte: u16) -> Option<Vec<ExtensionEntry>> {
+    let (count, ranges) = split_number(bytes, 2)?;
+    let count = usize::from(count);
+    let three_digits = ranges.len().checked_sub(7 * count)?;
     let two_digits = (2 * count).checked_sub(three_digits)?;
-    let mut digit_counts = iter::repeat_n(2, two_digits).chain(iter::repeat_n(3, three_digits));
-    let mut entries = Vec::with_capacity(count);
-    let mut previous_end = first_byte - 1;
+    let digit_counts = iter::repeat_n(2, two_digits).chain(iter::repeat_n(3, three_digits));
+    let entries = parse_ranges(ranges, digit_counts, first_byte, Vec::with_capacity(count))?;
+    let positions = entries.iter().flat_map(|entry| {
+        let start = first_byte + entry.offset;
+        [start, start + entry.width - 1]
+    });
+    let above_99 = positions.filter(|&position| position > 99).count();
+    (above_99 == three_digits).then_some(entries)
+}
+
+/// Parses ranges into entries and adds them to `entries`.
+///
+/// `digit_counts` gives the number of digits of each byte position, and
+/// `first_byte` is the position of offset 0, counted from 1 at the record
+/// letter. Returns `None` when the ranges do not fill `bytes`, do not ascend,
+/// overlap, or start before `first_byte` or the end of the last entry.
+fn parse_ranges(
+    mut bytes: &[u8],
+    mut digit_counts: impl Iterator<Item = usize>,
+    first_byte: u16,
+    mut entries: Vec<ExtensionEntry>,
+) -> Option<Vec<ExtensionEntry>> {
     while let (Some(start_digits), Some(end_digits)) = (digit_counts.next(), digit_counts.next()) {
-        let (start, end, code, rest) = split_range(bytes, start_digits, end_digits)?;
-        if start <= previous_end || end < start {
+        let (start, rest) = split_number(bytes, start_digits)?;
+        let (end, rest) = split_number(rest, end_digits)?;
+        let (code, rest) = rest.split_at_checked(3)?;
+        let offset = start.checked_sub(first_byte)?;
+        let next_offset = entries.last().map_or(0, ExtensionEntry::end);
+        if end < start || usize::from(offset) < next_offset {
             return None;
         }
         entries.push(ExtensionEntry {
-            code,
-            offset: start - first_byte,
+            code: Tlc::try_from(code).ok()?,
+            offset,
             width: end - start + 1,
         });
-        (previous_end, bytes) = (end, rest);
+        bytes = rest;
     }
-    Some(entries)
+    bytes.is_empty().then_some(entries)
 }
 
-/// Splits the range at the start of `bytes` into its start position, end
-/// position and TLC, and returns the bytes after it.
-///
-/// The positions count from 1 at the record letter, and have the given
-/// numbers of digits.
-fn split_range(
-    bytes: &[u8],
-    start_digits: usize,
-    end_digits: usize,
-) -> Option<(u16, u16, Tlc, &[u8])> {
-    let (start, rest) = position(bytes, start_digits)?;
-    let (end, rest) = position(rest, end_digits)?;
-    let (code, rest) = rest.split_at_checked(3)?;
-    Some((start, end, Tlc::try_from(code).ok()?, rest))
-}
-
-/// Splits a byte position of `digits` digits from the start of `bytes`, and
-/// returns the bytes after it.
-///
-/// Returns `None` unless the position has 3 digits exactly when it is above
-/// 99.
-fn position(bytes: &[u8], digits: usize) -> Option<(u16, &[u8])> {
+/// Splits a number of `digits` digits from the start of `bytes`, and returns
+/// the bytes after it.
+fn split_number(bytes: &[u8], digits: usize) -> Option<(u16, &[u8])> {
     let (field, rest) = bytes.split_at_checked(digits)?;
-    let position: u16 = number(field)?;
-    ((position > 99) == (digits == 3)).then_some((position, rest))
+    Some((number(field)?, rest))
+}
+
+/// Writes the record `letter`, the count and the ranges of the entries, without
+/// a line ending.
+///
+/// `first_byte` is the position of offset 0, counted from 1 at the record
+/// letter. The count and the positions have at least `digits` digits.
+///
+/// Returns [`InvalidRecord::BytePosition`] before it writes anything when a
+/// position is above 999.
+fn write_entries(
+    out: &mut impl io::Write,
+    letter: u8,
+    entries: &[ExtensionEntry],
+    first_byte: u16,
+    digits: usize,
+) -> Result<(), WriteError> {
+    let length = entries.last().map_or(0, ExtensionEntry::end);
+    if usize::from(first_byte) + length - 1 > MAX_BYTE_POSITION {
+        return Err(InvalidRecord::BytePosition.into());
+    }
+    out.write_all(&[letter])?;
+    write!(out, "{:0digits$}", entries.len())?;
+    for entry in entries {
+        let start = first_byte + entry.offset;
+        let end = start + entry.width - 1;
+        write!(out, "{start:0digits$}{end:0digits$}")?;
+        out.write_all(entry.code.as_bytes())?;
+    }
+    Ok(())
 }
