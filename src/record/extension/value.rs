@@ -331,9 +331,12 @@ decimal_marker! {
 decimal_marker! {
     /// The wind speed ([TLC](crate::Tlc) `WVE`), in km/h.
     ///
-    /// The extension has 5 digits in hundredths of a km/h. The specification
-    /// also mentions a wind direction for `WVE`, but this type holds only the
-    /// speed. [`WindDirection`] holds the direction.
+    /// `WVE` is obsolete since the 3rd edition of the specification. Newer
+    /// flight recorders write `WSP`, which [`WindSpeed`] reads.
+    ///
+    /// The extension has 5 digits in hundredths of a km/h. Amendment list AL10
+    /// of the specification also mentions a wind direction for `WVE`, but this
+    /// type holds only the speed. [`WindDirection`] holds the direction.
     WindVelocity: WVE as f64,
     5 => Format::unsigned(100),
 }

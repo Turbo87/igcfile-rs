@@ -137,11 +137,11 @@ impl Tlc {
     ///
     /// See [`WindDirection`](crate::WindDirection).
     pub const WDI: Tlc = Tlc::new(*b"WDI");
-    /// Wind velocity.
+    /// Wind velocity, an obsolete code. Newer flight recorders write `WSP`.
     ///
     /// See [`WindVelocity`](crate::WindVelocity).
     pub const WVE: Tlc = Tlc::new(*b"WVE");
-    /// Wind speed, which some flight recorders write instead of `WVE`.
+    /// Wind speed.
     ///
     /// See [`WindSpeed`](crate::WindSpeed).
     pub const WSP: Tlc = Tlc::new(*b"WSP");
