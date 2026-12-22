@@ -7,7 +7,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 
 use super::number;
-use crate::{LineErrorKind, Tlc, Violation};
+use crate::{InvalidRecord, LineErrorKind, Tlc, Violation, WriteError};
 
 mod builder;
 mod value;
@@ -28,6 +28,13 @@ const MAX_ENTRIES: usize = 99;
 ///
 /// Bytes count from 1 at the record letter.
 pub(crate) const FIRST_EXTENSION_BYTE_AFTER_TIME: u16 = 8;
+
+/// The last byte position that the reader and the writer support in an `I`, `J`
+/// or `M` record.
+///
+/// The specification gives a position 2 digits, but LXNAV flight recorders
+/// write 3 digits above 99.
+const MAX_BYTE_POSITION: usize = 999;
 
 /// An extension layout: the [TLC](Tlc), position and width of each extension
 /// of a record type.
@@ -87,7 +94,7 @@ pub(crate) const FIRST_EXTENSION_BYTE_AFTER_TIME: u16 = 8;
 /// position above 99 has 3 digits in the file. The [`Writer`](crate::Writer)
 /// writes it like that, and the reader accepts it only when
 /// [`Policy::allow_three_digit_byte_positions()`](crate::Policy::allow_three_digit_byte_positions)
-/// allows it.
+/// allows it. The writer rejects a layout with a byte position above 999.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct ExtensionRecord {
     /// The entries in ascending order of offset, with no overlap.
@@ -115,9 +122,9 @@ pub struct ExtensionEntry {
     ///
     /// It counts from 0 at the first extension byte, so the `I` record start
     /// byte 36 is offset 0.
-    pub offset: u8,
+    pub offset: u16,
     /// The number of bytes of the extension.
-    pub width: u8,
+    pub width: u16,
 }
 
 /// The error for entries that do not form an
@@ -149,9 +156,9 @@ pub enum InvalidExtensionRecord {
     /// or `M` record cannot hold.
     #[error("the extensions are more than the 99 that the count field holds")]
     TooManyEntries,
-    /// An entry of [`ExtensionRecord::contiguous()`] starts after offset 255,
+    /// An entry of [`ExtensionRecord::contiguous()`] starts after offset 65535,
     /// which [`ExtensionEntry::offset`] cannot hold.
-    #[error("the extension starts beyond offset 255")]
+    #[error("the extension starts beyond offset 65535")]
     OffsetOverflow,
 }
 
@@ -296,11 +303,11 @@ impl ExtensionRecord {
         }
         let overlap = entries
             .windows(2)
-            .any(|pair| u16::from(pair[1].offset) < pair[0].end());
+            .any(|pair| usize::from(pair[1].offset) < pair[0].end());
         if overlap {
             return Err(InvalidExtensionRecord::Overlap);
         }
-        let length = entries.last().map_or(0, |entry| entry.range().end);
+        let length = entries.last().map_or(0, ExtensionEntry::end);
         let digit_entries = entries
             .iter()
             .filter(|entry| DIGIT_CODES.contains(&entry.code))
@@ -320,16 +327,16 @@ impl ExtensionRecord {
     /// # Errors
     ///
     /// - [`InvalidExtensionRecord::OffsetOverflow`] when an extension would
-    ///   start after offset 255.
+    ///   start after offset 65535.
     /// - The errors of [`ExtensionRecord::new()`].
     pub fn contiguous(
-        entries: impl IntoIterator<Item = (Tlc, u8)>,
+        entries: impl IntoIterator<Item = (Tlc, u16)>,
     ) -> Result<ExtensionRecord, InvalidExtensionRecord> {
-        let mut next_offset = 0;
+        let mut next_offset = 0usize;
         let entries = entries.into_iter().map(|(code, width)| {
-            let offset = u8::try_from(next_offset);
+            let offset = u16::try_from(next_offset);
             let offset = offset.map_err(|_| InvalidExtensionRecord::OffsetOverflow)?;
-            next_offset += u16::from(width);
+            next_offset += usize::from(width);
             Ok(ExtensionEntry {
                 code,
                 offset,
@@ -359,8 +366,8 @@ impl ExtensionRecord {
         let (count, rest) = bytes.split_at_checked(2).ok_or(LineErrorKind::Malformed)?;
         let count: usize = number(count).ok_or(LineErrorKind::Malformed)?;
         let entries = parse_entries(rest, count, first_byte).ok_or(LineErrorKind::Malformed)?;
-        let last_position = entries.last().map(|entry| first_byte + entry.end() - 1);
-        let three_digits = last_position.is_some_and(|position| position > 99);
+        let length = entries.last().map_or(0, ExtensionEntry::end);
+        let three_digits = usize::from(first_byte) + length - 1 > 99;
         let violation = if has_gaps(&entries) && !policy.allow_gaps {
             Violation::ExtensionGaps
         } else if has_duplicate_codes(&entries) && !policy.allow_duplicate_codes {
@@ -373,16 +380,29 @@ impl ExtensionRecord {
         Err(LineErrorKind::Policy(violation))
     }
 
-    /// Writes the `I`, `J` or `M` record without its record letter.
+    /// Writes an `I`, `J` or `M` record: the record `letter`, the count and the
+    /// ranges, without a line ending.
     ///
     /// `first_byte` is the position of the first extension byte in the records
     /// that the layout applies to, counted from 1 at the record letter. A
     /// position above 99 gets 3 digits.
-    pub(crate) fn write(&self, out: &mut impl io::Write, first_byte: u16) -> io::Result<()> {
+    ///
+    /// Returns [`InvalidRecord::BytePosition`] before it writes anything when a
+    /// position is above 999.
+    pub(crate) fn write(
+        &self,
+        out: &mut impl io::Write,
+        letter: u8,
+        first_byte: u16,
+    ) -> Result<(), WriteError> {
+        if usize::from(first_byte) + self.length - 1 > MAX_BYTE_POSITION {
+            return Err(InvalidRecord::BytePosition.into());
+        }
+        out.write_all(&[letter])?;
         write!(out, "{:02}", self.entries.len())?;
         for entry in &self.entries {
-            let start = first_byte + u16::from(entry.offset);
-            let end = start + u16::from(entry.width) - 1;
+            let start = first_byte + entry.offset;
+            let end = start + entry.width - 1;
             write!(out, "{start:02}{end:02}")?;
             out.write_all(entry.code.as_bytes())?;
         }
@@ -392,13 +412,13 @@ impl ExtensionRecord {
 
 impl ExtensionEntry {
     /// Returns the offset of the first byte after the extension.
-    fn end(&self) -> u16 {
-        u16::from(self.offset) + u16::from(self.width)
+    fn end(&self) -> usize {
+        usize::from(self.offset) + usize::from(self.width)
     }
 
     /// Returns the offsets of the bytes of the extension.
     fn range(&self) -> Range<usize> {
-        usize::from(self.offset)..usize::from(self.end())
+        usize::from(self.offset)..self.end()
     }
 }
 
@@ -571,7 +591,7 @@ fn is_digits_or_unavailable(value: &[u8]) -> bool {
 fn has_gaps(entries: &[ExtensionEntry]) -> bool {
     let mut next_offset = 0;
     entries.iter().any(|entry| {
-        let gap = u16::from(entry.offset) != next_offset;
+        let gap = usize::from(entry.offset) != next_offset;
         next_offset = entry.end();
         gap
     })
@@ -606,8 +626,8 @@ fn parse_entries(mut bytes: &[u8], count: usize, first_byte: u16) -> Option<Vec<
         }
         entries.push(ExtensionEntry {
             code,
-            offset: u8::try_from(start - first_byte).ok()?,
-            width: u8::try_from(end - start + 1).ok()?,
+            offset: start - first_byte,
+            width: end - start + 1,
         });
         (previous_end, bytes) = (end, rest);
     }

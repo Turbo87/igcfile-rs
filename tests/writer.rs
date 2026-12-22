@@ -439,7 +439,7 @@ fn rejects_b_records_that_the_line_cant_hold() {
     assert_matches!(rejection(&Record::B(record)), WriteError::Invalid(error) if error == fraction);
 }
 
-fn i_record(entries: &[(&[u8; 3], u8, u8)]) -> Record {
+fn i_record(entries: &[(&[u8; 3], u16, u16)]) -> Record {
     let entries = entries.iter().map(|&(code, offset, width)| ExtensionEntry {
         code: Tlc::new(*code),
         offset,
@@ -448,7 +448,7 @@ fn i_record(entries: &[(&[u8; 3], u8, u8)]) -> Record {
     Record::I(Arc::new(ExtensionRecord::new_lenient(entries).unwrap()))
 }
 
-fn j_record(entries: &[(&[u8; 3], u8, u8)]) -> Record {
+fn j_record(entries: &[(&[u8; 3], u16, u16)]) -> Record {
     let Record::I(layout) = i_record(entries) else {
         unreachable!()
     };
@@ -505,6 +505,27 @@ fn writes_byte_positions_above_99_with_three_digits() {
     assert_eq!(write(&record), b"I033697ABC98100DEF101103GHI\r\n");
 }
 
+#[test]
+fn rejects_layouts_with_byte_positions_above_999() {
+    // Extensions start at byte 36 of a `B` record and at byte 8 of a `K` or
+    // `N` record.
+    assert_eq!(write(&i_record(&[(b"ABC", 0, 964)])), b"I0136999ABC\r\n");
+    assert_eq!(write(&j_record(&[(b"ABC", 0, 992)])), b"J0108999ABC\r\n");
+    let Record::J(wide_layout) = j_record(&[(b"ABC", 0, 992), (b"DEF", 992, 1)]) else {
+        unreachable!()
+    };
+    let records = [
+        i_record(&[(b"ABC", 0, 965)]),
+        i_record(&[(b"ABC", u16::MAX, u16::MAX)]),
+        Record::J(wide_layout.clone()),
+        Record::M(wide_layout),
+    ];
+    let position = InvalidRecord::BytePosition;
+    for record in records {
+        assert_matches!(rejection(&record), WriteError::Invalid(error) if error == position);
+    }
+}
+
 fn extended_b_record(extensions: Extensions) -> Record {
     Record::B(BRecord {
         extensions,
@@ -542,6 +563,18 @@ fn rejects_b_record_extensions_that_the_last_i_record_doesnt_declare() {
     let error = writer.write(&extended_b_record(Extensions::default()));
     assert_matches!(error, Err(WriteError::Invalid(error)) if error == undeclared);
     assert_eq!(writer.into_inner(), b"I013638FXA\r\n");
+}
+
+#[test]
+fn rejected_i_records_leave_the_previous_layout_active() {
+    let layout = Arc::new(ExtensionRecord::contiguous([(Tlc::FXA, 3)]).unwrap());
+    let extensions = Extensions::new(layout.clone(), &b"012"[..]).unwrap();
+    let mut writer = Writer::new(Vec::new());
+    writer.write(&Record::I(layout)).unwrap();
+    writer.write(&i_record(&[(b"ABC", 0, 965)])).unwrap_err();
+    writer.write(&extended_b_record(extensions)).unwrap();
+    let lines = b"I013638FXA\r\nB1101350000000N00000000EA0058700558012\r\n";
+    assert_eq!(writer.into_inner(), lines);
 }
 
 fn k_record(time: Time, extensions: Extensions) -> Record {

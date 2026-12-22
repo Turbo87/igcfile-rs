@@ -163,6 +163,16 @@ pub enum InvalidRecord {
     /// A CR or LF there would end the line early.
     #[error("the raw bytes of the record hold a byte below 0x20")]
     ControlBytes,
+    /// An `I`, `J` or `M` record has a byte position above 999.
+    ///
+    /// The specification gives a position 2 digits. The writer uses 3 digits
+    /// above 99, like LXNAV flight recorders, and the reader reads at most 3.
+    ///
+    /// Byte positions count from the record letter. So the layout of an `I`
+    /// record can span at most 964 bytes, and that of a `J` or `M` record at
+    /// most 992 bytes.
+    #[error("an extension byte position is above 999")]
+    BytePosition,
     /// The extensions of a `B`, `K` or `N` record use another extension layout
     /// than the last `I`, `J` or `M` record written.
     ///
@@ -216,13 +226,11 @@ impl<W: io::Write> Writer<W> {
             Record::G(record) => record.write(&mut self.inner)?,
             Record::H(record) => record.write(&mut self.inner)?,
             Record::I(record) => {
-                self.inner.write_all(b"I")?;
-                record.write(&mut self.inner, FIRST_EXTENSION_BYTE)?;
+                record.write(&mut self.inner, b'I', FIRST_EXTENSION_BYTE)?;
                 self.b_extension_layout = record.clone();
             }
             Record::J(record) => {
-                self.inner.write_all(b"J")?;
-                record.write(&mut self.inner, FIRST_EXTENSION_BYTE_AFTER_TIME)?;
+                record.write(&mut self.inner, b'J', FIRST_EXTENSION_BYTE_AFTER_TIME)?;
                 self.k_extension_layout = record.clone();
             }
             Record::K(record) => {
@@ -233,8 +241,7 @@ impl<W: io::Write> Writer<W> {
             }
             Record::L(record) => record.write(&mut self.inner)?,
             Record::M(record) => {
-                self.inner.write_all(b"M")?;
-                record.write(&mut self.inner, FIRST_EXTENSION_BYTE_AFTER_TIME)?;
+                record.write(&mut self.inner, b'M', FIRST_EXTENSION_BYTE_AFTER_TIME)?;
                 self.n_extension_layout = record.clone();
             }
             Record::N(record) => {

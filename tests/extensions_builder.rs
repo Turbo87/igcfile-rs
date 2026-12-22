@@ -6,7 +6,7 @@ use igcfile::{
 };
 
 /// A back-to-back layout of `entries`.
-fn layout(entries: &[(Tlc, u8)]) -> Arc<ExtensionRecord> {
+fn layout(entries: &[(Tlc, u16)]) -> Arc<ExtensionRecord> {
     Arc::new(ExtensionRecord::contiguous(entries.iter().copied()).unwrap())
 }
 

@@ -302,27 +302,29 @@ fn with_digits(layout: &ExtensionRecord, mut bytes: Vec<u8>, digits: &[u8]) -> V
 ///
 /// Positions above 99 have 3 digits, and a TLC can start with digits. Together
 /// they test how the reader splits an `I`, `J` or `M` record into positions
-/// and TLCs. The strategy drops layouts with an offset above 255.
+/// and TLCs. The strategy drops layouts with a byte position above 999 in an
+/// `I` record.
 fn layout() -> impl Strategy<Value = Arc<ExtensionRecord>> {
-    let gap = prop_oneof![4 => 0u8..3, 1 => 0u8..=100];
-    let width = prop_oneof![4 => 1u8..=40, 1 => 1u8..=255];
+    let gap = prop_oneof![4 => 0u16..3, 1 => 0u16..=300];
+    let width = prop_oneof![4 => 1u16..=40, 1 => 1u16..=600];
     let digit_codes = proptest::sample::select(vec![Tlc::LAD, Tlc::LOD, Tlc::TDS]);
     let code = prop_oneof![4 => tlc(), 1 => digit_codes];
     let entry = (code, gap, width);
     let entries = proptest::collection::vec(entry, 0..8);
-    entries.prop_filter_map("offsets above 255", |entries| {
+    entries.prop_filter_map("byte positions above 999", |entries| {
         let mut next_offset = 0;
         let entries = entries.into_iter().map(|(code, gap, width)| {
-            let offset = u8::try_from(next_offset + u16::from(gap)).ok()?;
-            next_offset = u16::from(offset) + u16::from(width);
-            Some(ExtensionEntry {
+            let offset = next_offset + gap;
+            next_offset = offset + width;
+            ExtensionEntry {
                 code,
                 offset,
                 width,
-            })
+            }
         });
-        let entries: Option<Vec<_>> = entries.collect();
-        Some(Arc::new(ExtensionRecord::new_lenient(entries?).unwrap()))
+        let layout = ExtensionRecord::new_lenient(entries).unwrap();
+        // Offset 0 is byte 36 of a fix.
+        (next_offset <= 964).then(|| Arc::new(layout))
     })
 }
 

@@ -943,7 +943,7 @@ fn b_records_with_a_non_digit_in_a_number_are_malformed() {
     }
 }
 
-fn i_line(number: usize, entries: &[(Tlc, u8, u8)]) -> Item {
+fn i_line(number: usize, entries: &[(Tlc, u16, u16)]) -> Item {
     let entries = entries.iter().map(|&(code, offset, width)| ExtensionEntry {
         code,
         offset,
@@ -953,7 +953,7 @@ fn i_line(number: usize, entries: &[(Tlc, u8, u8)]) -> Item {
     untimed_line(number, Record::I(Arc::new(record)))
 }
 
-fn j_line(number: usize, entries: &[(Tlc, u8, u8)]) -> Item {
+fn j_line(number: usize, entries: &[(Tlc, u16, u16)]) -> Item {
     let entries = entries.iter().map(|&(code, offset, width)| ExtensionEntry {
         code,
         offset,
@@ -993,7 +993,7 @@ fn reads_wide_j_record_ranges_from_byte_8_by_the_count() {
 fn reads_m_records_with_byte_positions_from_byte_8() {
     let input = b"M020810ABC11105DEF\r\nM00\r\n";
     let entries = [(Tlc::new(*b"ABC"), 0, 3), (Tlc::new(*b"DEF"), 3, 95)];
-    let m_line = |number, entries: &[(Tlc, u8, u8)]| {
+    let m_line = |number, entries: &[(Tlc, u16, u16)]| {
         let Ok(Line {
             record: Record::J(layout),
             ..
@@ -1106,6 +1106,18 @@ fn the_count_tells_which_byte_positions_have_3_digits() {
 }
 
 #[test]
+fn i_records_can_have_byte_positions_up_to_999() {
+    let input = b"I0136999ABC\r\nI0236998ABC999999DEF\r\nI01361000ABC\r\n";
+    let (abc, def) = (Tlc::new(*b"ABC"), Tlc::new(*b"DEF"));
+    let expected = [
+        i_line(1, &[(abc, 0, 964)]),
+        i_line(2, &[(abc, 0, 963), (def, 963, 1)]),
+        malformed(3, b'I'),
+    ];
+    assert_eq!(read(input, Policy::lenient()), expected);
+}
+
+#[test]
 fn duplicate_i_record_codes_violate_strict() {
     let input = b"I023638FXA3941FXA\r\n";
     let duplicate = violation(1, Some(b'I'), Violation::DuplicateExtensionCodes);
@@ -1153,7 +1165,7 @@ fn each_i_record_setting_allows_only_its_deviation() {
 const FIX: &str = "B1101355206343N00006198WA0058700558";
 
 /// The extension layout of the TLCs with the given widths, back to back.
-fn layout(entries: &[(Tlc, u8)]) -> Arc<ExtensionRecord> {
+fn layout(entries: &[(Tlc, u16)]) -> Arc<ExtensionRecord> {
     Arc::new(ExtensionRecord::contiguous(entries.iter().copied()).unwrap())
 }
 
