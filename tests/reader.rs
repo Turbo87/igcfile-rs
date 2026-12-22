@@ -1106,6 +1106,19 @@ fn the_count_tells_which_byte_positions_have_3_digits() {
 }
 
 #[test]
+fn i_records_with_an_offset_or_width_above_255_are_malformed() {
+    // Byte 291 is offset 255.
+    let input = b"I0236290ABC291545DEF\r\nI0136291ABC\r\nI0236290ABC292292DEF\r\n";
+    let (abc, def) = (Tlc::new(*b"ABC"), Tlc::new(*b"DEF"));
+    let expected = [
+        i_line(1, &[(abc, 0, 255), (def, 255, 255)]),
+        malformed(2, b'I'),
+        malformed(3, b'I'),
+    ];
+    assert_eq!(read(input, Policy::lenient()), expected);
+}
+
+#[test]
 fn duplicate_i_record_codes_violate_strict() {
     let input = b"I023638FXA3941FXA\r\n";
     let duplicate = violation(1, Some(b'I'), Violation::DuplicateExtensionCodes);
