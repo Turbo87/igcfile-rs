@@ -96,6 +96,7 @@ pub enum WriteError {
 /// Each variant is a value that the fields of the line can't hold, or a value
 /// that a [`Reader`](crate::Reader) would read back as a different record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum InvalidRecord {
     /// The [source](crate::HRecord::source) of an `H` record is
     /// [`HSource::Nonstandard`](crate::HSource::Nonstandard) with a byte
