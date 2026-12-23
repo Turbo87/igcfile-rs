@@ -515,7 +515,9 @@ fn parse_time_zone_offset(text: &[u8]) -> Option<i16> {
         2 => number(decimals)?,
         _ => return None,
     };
-    let centihours = number::<i32>(hours)?.checked_mul(100)? + hundredths;
+    // An `i16` holds the minutes of at most 546 hours, so `u16` hours lose no
+    // valid offset, and the products below fit in an `i32`.
+    let centihours = i32::from(number::<u16>(hours)?) * 100 + hundredths;
     // 15 minutes are 25 hundredths of an hour.
     if centihours % 25 != 0 {
         return None;
