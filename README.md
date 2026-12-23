@@ -16,12 +16,13 @@ December 2026, and also reads files that follow earlier editions.
 - **Configurable strictness:** `Policy::strict()`, `Policy::lenient()` or any
   mix of their settings. The reader reports each malformed line or violation
   and continues.
-- **Dating:** timestamps for every timed record after the `DTE` header,
-  including flights that cross midnight UTC, with optional `jiff` and `time`
-  support.
-- **Extensions:** typed values for common extensions of `B` and `K` records,
-  such as `ENL`, `MOP` and `TAS`, and more precise positions, times and
-  altitudes from `LAD`, `LOD`, `TDS`, `DAG` and `DAP`.
+- **Dating:** a UTC timestamp for each fix, event and other timed record after
+  the header with the flight date (`DTE`), also when the flight crosses midnight
+  UTC. Support for `jiff` and `time` is optional.
+- **Extensions:** typed values for extra data in `B` records (fixes) and `K`
+  records, such as the engine noise level (`ENL`), the propulsion level (`MOP`)
+  and the true airspeed (`TAS`). The `LAD`, `LOD`, `TDS`, `DAG` and `DAP`
+  extensions give more precise positions, times and altitudes.
 
 The reader is tested against the test files of
 [go-igc](https://github.com/twpayne/go-igc) and was validated against tens of
@@ -33,18 +34,20 @@ thousands of real-world files during development.
   lines. It doesn't check every rule of the specification. For example, it
   accepts a file without a mandatory record, a line that is too long, or a
   three-letter code in a record type that the specification doesn't list for it.
-- Only the `DTE`, `TZN`, `FXA` and `ALG` headers have parsed values. The other
-  headers, such as `FSP` and `MOP`, are text. So are the data of an event and
-  the waypoints of an `LPFC` line.
-- Extensions without a typed value, such as `NET`, `HRT` and `OXY`, are bytes.
+- Only the headers for the flight date (`DTE`), the time zone (`TZN`), the fix
+  accuracy (`FXA`) and the altitude datum (`ALG`) have typed values. The other
+  headers, such as the description of the propulsion sensor (`MOP`), are text.
+  So are the data of an event and the waypoints that a pilot claims after the
+  flight (`LPFC` lines).
+- Extensions without a typed value, such as the heart rate (`HRT`), are bytes.
   Implement `ExtensionValue` to add a type for one of them.
 - The crate doesn't verify the security signature in the `G` records.
 
 ## Usage
 
-Reading a file, whose input holds an `A` record, the `DTE` header with the date
-of the flight, an `I` record that declares a fix accuracy (`FXA`) extension of
-3 bytes, and two fixes that cross midnight UTC:
+This example reads a file with two fixes that cross midnight UTC. The input
+starts with an `A` record and the `DTE` header with the flight date. The `I`
+record then declares a fix accuracy (`FXA`) extension of 3 bytes:
 
 ```rust
 use igcfile::{FixAccuracy, Policy, Reader, Record};
@@ -69,6 +72,14 @@ assert_eq!(format!("{:?}", fixes[1].0), "2024-06-24 (+1) 00:00:04");
 assert_eq!(fixes[1].3, Some(23));
 # Ok::<(), igcfile::LineError>(())
 ```
+
+The `(+1)` means one day after the flight date. `Timestamp` explains how the
+reader dates each fix, and `Record` explains the file format.
+
+Many real files break some rules of the specification, and the `?` in this
+example stops at the first error. To read as much as possible of such a file,
+use `Policy::lenient()` and handle the error of each line, as the example of
+`Reader` does.
 
 Writing a file:
 
@@ -97,16 +108,22 @@ assert_eq!(writer.into_inner(), b"AXXXABC\r\nHFDTEDATE:240624,01\r\n");
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-To write fixes with extensions, build them with `ExtensionsBuilder`. The writer
-rejects extensions whose layout differs from the last `I`, `X`, `J` or `M`
-record that it wrote for that record type.
+To write fixes with extensions, first write a `Record::I`. Its
+`ExtensionRecord` is the layout: the three-letter code and the width of each
+extension. Then build the extensions of each fix from the same layout with
+`ExtensionsBuilder`. The writer rejects a fix whose layout differs from the last
+`I` or `X` record that it wrote. The docs of `ExtensionsBuilder` show how to
+build the extensions, and the docs of `Writer` show how to write the `I` record
+and a fix.
 
 ## Cargo features
 
-- `jiff`: conversions between `Date`, `Time` and `Timestamp` and the types of
-  [`jiff`](https://crates.io/crates/jiff).
-- `time`: conversions between `Date`, `Time` and `Timestamp` and the types of
-  [`time`](https://crates.io/crates/time).
+- `jiff`: conversions between `Date` and `Time` and the types of
+  [`jiff`](https://crates.io/crates/jiff), and from `Timestamp` to
+  `jiff::Timestamp`.
+- `time`: conversions between `Date` and `Time` and the types of
+  [`time`](https://crates.io/crates/time), and from `Timestamp` to
+  `time::UtcDateTime`.
 
 ## Related projects
 

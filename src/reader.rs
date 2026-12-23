@@ -17,22 +17,13 @@ const BYTE_ORDER_MARK: &[u8] = "\u{feff}".as_bytes();
 /// Reads an IGC file line by line.
 ///
 /// The reader is an [`Iterator`] that yields one item per line, in file order.
-/// A line that the reader reads without a problem becomes a [`Line`]. Any
-/// other line becomes a [`LineError`]. The reader then continues with the next
-/// line, so one bad line doesn't hide the rest of the file.
+/// Only a blank line that the policy [allows](Policy::allow_blank_lines) yields
+/// no item. A line that the reader reads without a problem becomes a [`Line`].
+/// Any other line becomes a [`LineError`]. The reader then continues with the
+/// next line, so one bad line doesn't hide the rest of the file.
 ///
 /// The [`Policy`] decides which deviations from the IGC specification the
 /// reader accepts. Real files often have some.
-///
-/// The specification ends each line with CRLF. The reader also ends a line at
-/// an LF alone, at a run of CRs, or at a run of CRs and one LF.
-/// [`Violation::NonCrlfLineEnding`] reports these line endings unless the
-/// policy allows them.
-///
-/// The specification forbids flight recorders to write a byte order mark, but
-/// requires readers to ignore it. The reader ignores a UTF-8 byte order mark at
-/// the start of the input with every policy. Anywhere else, it treats the mark
-/// like any other [character above 0x7D](Policy::allow_bytes_outside_charset).
 ///
 /// Some records depend on the lines before them. The reader keeps this state:
 ///
@@ -50,6 +41,16 @@ const BYTE_ORDER_MARK: &[u8] = "\u{feff}".as_bytes();
 ///
 /// The records keep slices of the input and don't copy it. The input stays in
 /// memory while a record of it exists.
+///
+/// The specification ends each line with CRLF. The reader also ends a line at
+/// an LF alone, at a run of CRs, or at a run of CRs and one LF.
+/// [`Violation::NonCrlfLineEnding`] reports these line endings unless the
+/// policy allows them.
+///
+/// The specification forbids flight recorders to write a byte order mark, but
+/// requires readers to ignore it. The reader ignores a UTF-8 byte order mark at
+/// the start of the input with every policy. Anywhere else, it treats the mark
+/// like any other [character above 0x7D](Policy::allow_bytes_outside_charset).
 ///
 /// # Errors
 ///
@@ -115,7 +116,7 @@ pub struct Reader {
     after_first_fix: bool,
     /// Whether a `G` record without a line error came before.
     after_g_record: bool,
-    /// The date and the clock that date timed records.
+    /// The flight date and the latest fix time that date timed records.
     dating: Dating,
 }
 
@@ -193,9 +194,12 @@ pub enum Violation {
     /// [`Policy::allow_non_crlf_line_endings()`] allows it.
     #[error("the line doesn't end with CRLF")]
     NonCrlfLineEnding,
-    /// The line is empty.
+    /// The line has no bytes before its line ending.
     ///
     /// [`Policy::allow_blank_lines()`] allows it.
+    ///
+    /// A line that holds only spaces isn't blank. It is
+    /// [malformed](LineErrorKind::Malformed) under every policy.
     #[error("the line is blank")]
     BlankLine,
     /// The line holds a byte above 0x7D or one of the reserved characters `!`,
@@ -273,7 +277,7 @@ pub enum Violation {
     /// extensions.
     ///
     /// [`Policy::allow_extension_gaps()`] allows it.
-    #[error("the extensions aren't back to back from the first byte after the basic data")]
+    #[error("the extension layout has a gap")]
     ExtensionGaps,
     /// An `I`, `X`, `J` or `M` record declares a TLC twice, or an `X` record
     /// declares a TLC of the `I` record.
@@ -296,7 +300,7 @@ pub enum Violation {
     /// An `A`, `H`, `I`, `X`, `J` or `M` record comes after the first fix.
     ///
     /// [`Policy::allow_headers_after_first_fix()`] allows it.
-    #[error("the header record comes after the first B record")]
+    #[error("the A, H, I, X, J or M record comes after the first fix")]
     HeadersAfterFirstFix,
     /// A `B` record comes after a `G` record.
     ///
@@ -307,7 +311,7 @@ pub enum Violation {
     /// [`Policy::max_backward_time_step()`] allows.
     ///
     /// [`Timestamp`] explains the [dating rules](Timestamp#dating).
-    #[error("the time steps back from the latest B record")]
+    #[error("the time steps back from the latest fix time")]
     BackwardTimeStep,
     /// A `B`, `E`, `F`, `K` or `N` record comes before the
     /// [`DTE` header](crate::FlightDate).
@@ -328,7 +332,8 @@ impl Reader {
     /// Creates a reader of the whole file in `input`, which accepts the
     /// deviations that `policy` allows.
     ///
-    /// The input can be a `Vec<u8>`, a `&'static [u8]` or a [`Bytes`].
+    /// The input can be a `Vec<u8>`, a `&'static [u8]` or a [`Bytes`]. To read a
+    /// file from disk, pass the bytes that [`std::fs::read()`] returns.
     pub fn new(input: impl Into<Bytes>, policy: Policy) -> Reader {
         let mut input = input.into();
         if input.starts_with(BYTE_ORDER_MARK) {
@@ -351,8 +356,8 @@ impl Reader {
     }
 
     /// Moves past the next line and returns the range of its content in the
-    /// input, whether it ends with exactly CRLF, and the bytes outside 0x20 to
-    /// 0x7D that its content holds.
+    /// input, whether it ends with exactly CRLF, and which kinds of bytes
+    /// outside 0x20 to 0x7D its content holds.
     ///
     /// A line ends at an LF alone, or at a run of CRs and an optional LF. The
     /// last line can end without a line ending. Returns `None` at the end of
@@ -644,7 +649,7 @@ mod tests {
         for byte in u8::MIN..=u8::MAX {
             let outside = !(0x20..=0x7d).contains(&byte);
             for position in 0..20 {
-                // A byte outside the charset passes borrows and carries to the
+                // A byte outside 0x20 to 0x7D passes borrows and carries to the
                 // bytes after it, which must not change the result.
                 for after in [0x00, 0x1f, 0x7e, 0xff, inside] {
                     let mut bytes = vec![inside; position];

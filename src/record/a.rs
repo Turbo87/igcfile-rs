@@ -13,6 +13,20 @@ use crate::{LineErrorKind, Text, Tlc, Violation};
 ///
 /// The [`Reader`](crate::Reader) returns a [`Violation::MisplacedARecord`] for
 /// an `A` record on another line, unless the [`Policy`](crate::Policy) allows it.
+///
+/// The [`Writer`](crate::Writer) writes the fields as they are and checks none
+/// of them. These serials can read back as another serial or as a malformed
+/// line:
+///
+/// - A serial with a hyphen.
+/// - A serial that ends with a flight number, such as `FLIGHT:1`.
+/// - A serial that ends with `FLIGHT`, before extra data that starts with a
+///   digit.
+/// - A serial that ends with an underscore, a comma or a colon, before a flight
+///   number.
+///
+/// A flight number or extra data after an empty serial reads back as a
+/// [malformed](crate::LineErrorKind::Malformed) line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ARecord {
     /// The TLC of the manufacturer of the flight recorder.
@@ -21,9 +35,11 @@ pub struct ARecord {
     pub manufacturer: Tlc,
     /// The serial of the flight recorder.
     ///
-    /// The specification allows 3 or 6 ASCII letters and digits. Another
-    /// serial, an empty one included, is a violation, which
-    /// [`Policy::allow_nonstandard_a_record_serial()`][setting] accepts.
+    /// The specification requires 3 letters and digits for older flight
+    /// recorders. For new types, it requires an uppercase letter or a digit and
+    /// then 5 digits. The reader checks only for 3 or 6 ASCII letters and
+    /// digits. Any other serial, an empty one included, is a deviation, which
+    /// [`Policy::allow_nonstandard_a_record_serial()`][setting] allows.
     ///
     /// [setting]: crate::Policy::allow_nonstandard_a_record_serial
     pub serial: Text,
@@ -31,8 +47,8 @@ pub struct ARecord {
     /// serial.
     ///
     /// The specification has no flight number in the `A` record, but LXNAV and
-    /// Naviter flight recorders write one. It is a violation, which
-    /// [`Policy::allow_a_record_flight_number()`][setting] accepts.
+    /// Naviter flight recorders write one. It is a deviation, which
+    /// [`Policy::allow_a_record_flight_number()`][setting] allows.
     ///
     /// The reader drops one underscore, comma or colon between the serial and
     /// `FLIGHT`. The writer puts `FLIGHT:n` directly after the serial.
@@ -44,8 +60,8 @@ pub struct ARecord {
     ///
     /// The specification allows any text without the characters that it
     /// [reserves or limits to name fields][charset]. Empty extra data is a
-    /// violation, which
-    /// [`Policy::allow_nonstandard_a_record_extra_data()`][setting] accepts.
+    /// deviation, which
+    /// [`Policy::allow_nonstandard_a_record_extra_data()`][setting] allows.
     ///
     /// [charset]: crate::Policy::allow_bytes_outside_charset
     /// [setting]: crate::Policy::allow_nonstandard_a_record_extra_data

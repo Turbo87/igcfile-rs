@@ -53,10 +53,10 @@ pub use n::NRecord;
 /// The [`A` record](ARecord) is on the first line. [`H` records](HRecord) and
 /// the [extension layouts](ExtensionRecord) of the `I`, `X`, `J` and `M`
 /// records come next. After them, the flight is a sequence of [fixes](BRecord),
-/// with other records between them. The [`Reader`](crate::Reader) returns a
-/// [`Violation::HeadersAfterFirstFix`](crate::Violation::HeadersAfterFirstFix)
-/// for an `A`, `H`, `I`, `X`, `J` or `M` record after the first fix, unless the
-/// [`Policy`](crate::Policy) allows it.
+/// with other records between them. The [`Reader`](crate::Reader) accepts an
+/// `A`, `H`, `I`, `X`, `J` or `M` record after the first fix only when the
+/// [`Policy`](crate::Policy) allows it. See
+/// [`Violation::HeadersAfterFirstFix`](crate::Violation::HeadersAfterFirstFix).
 ///
 /// Read records with [`Reader`](crate::Reader) and write them with
 /// [`Writer`](crate::Writer).
@@ -82,11 +82,12 @@ pub enum Record {
     /// flight recorder.
     H(HRecord),
     /// Additions to the `B` record: the extension layout of the `B` records
-    /// that follow. An `X` record after it adds more extensions.
+    /// that follow.
     ///
     /// The [`Extensions`] of each `B` record that follows hold a clone of this
-    /// [`Arc`], so all of them share one layout. After an
-    /// [`X` record](Record::X), they hold the [`Arc`] of that record instead.
+    /// [`Arc`], so all of them share one layout. An [`X` record](Record::X)
+    /// adds more extensions, and the `B` records after the `X` record hold the
+    /// [`Arc`] of that record instead.
     I(Arc<ExtensionRecord>),
     /// Additions to the `K` record: the extension layout of the `K` records
     /// that follow.
@@ -94,8 +95,8 @@ pub enum Record {
     /// Additional data: the time and the extensions that the last `J` record
     /// declares.
     K(KRecord),
-    /// Logbook/comments: a comment, or data that the specification does not
-    /// define.
+    /// Logbook/comments: a comment or other data as free text, such as the
+    /// waypoints that a pilot claims after the flight.
     L(LRecord),
     /// Additions to the `N` record: the extension layout of the `N` records
     /// that follow.
@@ -178,8 +179,8 @@ fn value(digits: &[u8]) -> u32 {
 /// The first year of the 100 years that a two-digit year stands for.
 ///
 /// A two-digit year from `93` to `99` is in 1993 to 1999, and one from `00` to
-/// `92` is in 2000 to 2092. The first IGC specification dates from 1993, so no
-/// file needs an earlier year.
+/// `92` is in 2000 to 2092. The IGC approved the file format in March 1995, so
+/// no file needs an earlier year.
 const FIRST_YEAR: u16 = 1993;
 
 /// Returns the date of a `DDMMYY` field: day, month and two-digit year.

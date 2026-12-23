@@ -17,6 +17,54 @@ use crate::record::number;
 /// 123.45 km/h and `123` as 123 km/h.
 ///
 /// Implement this trait for a TLC that this crate has no type for.
+///
+/// # Examples
+///
+/// Read the heart rate of the pilot in beats per minute from an `HRT` extension
+/// of 3 digits:
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use igcfile::{
+///     ExtensionRecord, ExtensionValue, Extensions, InvalidExtensionValue, Tlc,
+/// };
+///
+/// struct HeartRate;
+///
+/// impl ExtensionValue for HeartRate {
+///     const CODE: Tlc = Tlc::new(*b"HRT");
+///     type Value = u16;
+///
+///     fn decode(bytes: &[u8]) -> Option<u16> {
+///         if bytes.len() != 3 || !bytes.iter().all(u8::is_ascii_digit) {
+///             return None;
+///         }
+///         str::from_utf8(bytes).ok()?.parse().ok()
+///     }
+///
+///     fn encode(
+///         value: u16,
+///         field: &mut [u8],
+///     ) -> Result<(), InvalidExtensionValue> {
+///         let digits = format!("{value:03}");
+///         if field.len() != 3 || digits.len() != 3 {
+///             return Err(InvalidExtensionValue);
+///         }
+///         field.copy_from_slice(digits.as_bytes());
+///         Ok(())
+///     }
+/// }
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let layout = ExtensionRecord::contiguous([(HeartRate::CODE, 3)])?;
+/// let mut builder = Extensions::builder(Arc::new(layout));
+/// builder.set::<HeartRate>(112)?;
+/// let extensions = builder.build()?;
+/// assert_eq!(extensions.as_bytes(), b"112");
+/// assert_eq!(extensions.get::<HeartRate>(), Some(112));
+/// # Ok(()) }
+/// ```
 pub trait ExtensionValue {
     /// The TLC of the extension that holds the value.
     const CODE: Tlc;
@@ -49,7 +97,7 @@ pub trait ExtensionValue {
 
 /// The error for a value that an extension cannot hold.
 ///
-/// [`ExtensionValue::encode()`] returns it when the value type has no format
+/// [`ExtensionValue::encode()`] returns it when the marker type has no format
 /// for the width of the extension, or when the value is out of range for that
 /// width. An unknown value, such as `999` for a 3-digit [`TrueAirspeed`], is
 /// also out of range, and so are NaN and infinite values.
@@ -116,8 +164,8 @@ impl Format {
     /// when the integer does not fit its width or is the unknown value.
     fn encode(self, integer: i32, mut field: &mut [u8]) -> Result<(), InvalidExtensionValue> {
         let width = field.len();
-        // The largest integer of `count` digits, which saturates for widths
-        // that `i32` cannot hold.
+        // The largest integer of `count` digits. Every format has a width of at
+        // most 5, so the power fits an `i32`.
         let digits = |count| u32::try_from(count).map_or(i32::MAX, |count| 10_i32.pow(count) - 1);
         let min = if self.signed { -digits(width - 1) } else { 0 };
         if !(min..=digits(width)).contains(&integer) || Some(integer) == self.unknown {
@@ -253,7 +301,9 @@ decimal_marker! {
 decimal_marker! {
     /// The engine noise level ([TLC](crate::Tlc) `ENL`), from 0 to 999.
     ///
-    /// The value has no unit. A higher value means more noise. The extension
+    /// A microphone in the flight recorder measures the noise. The
+    /// specification calls this value the Environmental Noise Level. It has no
+    /// unit, and a high value usually means that an engine runs. The extension
     /// has 3 digits.
     EngineNoiseLevel: ENL as u16,
     3 => Format::unsigned(1),
@@ -289,7 +339,8 @@ decimal_marker! {
 decimal_marker! {
     /// The true track ([TLC](crate::Tlc) `TRT`), in degrees.
     ///
-    /// The extension has 3 digits in whole degrees.
+    /// It is the direction of the flight path over the ground, clockwise from
+    /// true north, so 90 is east. The extension has 3 digits in whole degrees.
     TrueTrack: TRT as u16,
     3 => Format::unsigned(1),
 }
@@ -348,7 +399,7 @@ decimal_marker! {
 }
 
 decimal_marker! {
-    /// The wind speed ([TLC](crate::Tlc) `WVE`), in km/h.
+    /// The wind speed from the obsolete [TLC](crate::Tlc) `WVE`, in km/h.
     ///
     /// `WVE` is obsolete since the 3rd edition of the specification. Newer
     /// flight recorders write `WSP`, which [`WindSpeed`] reads.

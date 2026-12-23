@@ -18,10 +18,11 @@ pub struct ERecord {
     pub time: Time,
     /// The TLC that names the kind of event.
     ///
-    /// A TLC of printable ASCII bytes other than uppercase letters and digits
-    /// is a violation, which
+    /// A TLC with bytes other than uppercase letters and digits is a
+    /// deviation, which
     /// [`Policy::allow_nonstandard_codes()`](crate::Policy::allow_nonstandard_codes)
-    /// accepts.
+    /// allows. The reader rejects a TLC with a space or a byte that is not
+    /// printable ASCII under every policy.
     pub code: Tlc,
     /// The text after the TLC, with data about the event.
     pub text: Text,

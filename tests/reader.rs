@@ -231,7 +231,8 @@ fn bytes_outside_the_charset_violate_strict() {
     assert_eq!(lines, [outside(1), outside(2)]);
 }
 
-/// Asserts that the strict policy rejects `line` for its charset.
+/// Asserts that the strict policy rejects `line` for bytes outside the
+/// character set.
 fn assert_outside_charset(line: &[u8]) {
     let input = [line, b"\r\n"].concat();
     let outside = violation(1, Some(line[0]), Violation::BytesOutsideCharset);
@@ -239,7 +240,8 @@ fn assert_outside_charset(line: &[u8]) {
     assert_eq!(read(&input, Policy::strict()), [outside], "{shown}");
 }
 
-/// The bytes before each kind of name field.
+/// The start of a line for each kind of name field. Text after it belongs to
+/// the name field.
 const NAME_FIELD_PREFIXES: [&str; 14] = [
     "HFPLTPILOT:",
     "HFPLT",
@@ -995,7 +997,7 @@ fn reads_j_records_with_byte_positions_from_byte_8() {
 
 #[test]
 fn reads_wide_j_record_ranges_from_byte_8_by_the_count() {
-    // Positions above byte 99 have 3 digits. The length of the ranges,
+    // Byte positions above 99 have 3 digits. The length of the entries,
     // compared with the count, tells how many do.
     let input = b"J0108100ABC\r\nJ01101101ABC\r\nJ0208100ABC101103DEF\r\n";
     let (abc, def) = (Tlc::new(*b"ABC"), Tlc::new(*b"DEF"));
@@ -1377,14 +1379,14 @@ fn malformed_x_records_are_malformed_in_both_presets() {
         "X001039041EN",
         "X001039041enl",
         "X001039 41ENL",
-        // The count doesn't fit the ranges.
+        // The count doesn't fit the entries.
         "X000039041ENL",
         "X002039041ENL",
         "X002039041ENL042044TASX",
         // Positions of 2 digits.
         "X0013941ENL",
         "X013941ENL",
-        // Ranges that don't ascend.
+        // Byte positions that don't ascend, and entries that overlap.
         "X001041039ENL",
         "X002042044TAS039041ENL",
         "X002039041ENL041043TAS",

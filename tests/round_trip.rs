@@ -24,8 +24,9 @@ fn text(pattern: &str) -> impl Strategy<Value = Text> {
 }
 
 fn a_record() -> impl Strategy<Value = Record> {
-    // The reader reads a serial that ends with `FLIGHT`, followed by extra data
-    // that starts with a digit, as a flight number.
+    // When a serial ends with `FLIGHT` and the extra data starts with a digit,
+    // the reader can take the hyphen between them for a part of a flight number
+    // such as `FLIGHT-1`, and not for the start of the extra data.
     let serial = text("[A-Za-z0-9]{1,40}");
     let serial = serial.prop_filter("no FLIGHT suffix", |serial| {
         !serial.as_bytes().ends_with(b"FLIGHT")
@@ -178,7 +179,7 @@ fn d_record() -> impl Strategy<Value = Record> {
     })
 }
 
-/// Bytes without control bytes, which a line can hold.
+/// Bytes from 0x20, because no line can hold a byte below 0x20.
 fn raw_bytes() -> impl Strategy<Value = Bytes> {
     proptest::collection::vec(0x20u8..=0xff, 0..24).prop_map(Bytes::from)
 }
@@ -400,7 +401,7 @@ fn records() -> impl Strategy<Value = Vec<Record>> {
 }
 
 /// Any coordinate up to `max_degrees`, favouring values just below a whole
-/// degree, where rounding carries into the degrees.
+/// degree, where rounding can carry into the degrees.
 fn coordinate_near_whole_degrees(max_degrees: u32) -> impl Strategy<Value = f64> {
     let max = f64::from(max_degrees);
     let below_whole = (1..=max_degrees, 1e-12..1e-6f64, any::<bool>());

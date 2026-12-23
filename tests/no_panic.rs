@@ -7,15 +7,15 @@ use igcfile::{
 };
 use proptest::prelude::*;
 
-/// TLCs that a typed value reads or that add digits to a fix (`LAD`, `LOD`,
-/// `TDS`, `DAG` and `DAP`), and `SIU`, which the crate does not interpret.
-const CODES: [&[u8; 3]; 17] = [
-    b"FXA", b"ENL", b"MOP", b"GSP", b"TRT", b"TAS", b"VAT", b"ACZ", b"OAT", b"WDI", b"WVE", b"LAD",
-    b"LOD", b"TDS", b"DAG", b"DAP", b"SIU",
+/// TLCs that a marker type reads or that add digits to a fix (`LAD`, `LOD`,
+/// `TDS`, `DAG` and `DAP`).
+const CODES: [&[u8; 3]; 18] = [
+    b"FXA", b"ENL", b"MOP", b"GSP", b"TRT", b"TAS", b"VAT", b"ACZ", b"OAT", b"WDI", b"WVE", b"WSP",
+    b"LAD", b"LOD", b"TDS", b"DAG", b"DAP", b"SIU",
 ];
 
 /// A byte that is mostly a digit, letter or sign of an IGC field, and rarely
-/// a control byte or a byte above 0x7F.
+/// a byte below 0x20 or above 0x7F.
 fn field_byte() -> impl Strategy<Value = u8> {
     prop_oneof![
         60 => prop::sample::select(b"0123456789".to_vec()),
@@ -37,8 +37,8 @@ fn time() -> impl Strategy<Value = Vec<u8>> {
     prop_oneof![9 => valid, 1 => field_bytes(6)]
 }
 
-/// The extensions of a `B`, `K` or `N` record, which mostly have the width that the
-/// extension layout declares.
+/// The extensions of a `B`, `K` or `N` record, which mostly have the length
+/// that the extension layout declares.
 fn extensions(width: usize) -> impl Strategy<Value = Vec<u8>> {
     prop_oneof![3 => field_bytes(width), 1 => field_bytes(0..48)]
 }
@@ -135,8 +135,9 @@ fn file() -> impl Strategy<Value = Vec<u8>> {
     })
 }
 
-/// The presets, a policy that never starts a new day and accepts any step
-/// back, and a strict policy that starts a new day on any step back.
+/// The presets, a policy that allows any step back and never dates a record on
+/// the next day, and a strict policy that dates any time behind the latest fix
+/// time on the next day.
 fn policies() -> [Policy; 4] {
     [
         Policy::strict(),
@@ -148,8 +149,8 @@ fn policies() -> [Policy; 4] {
     ]
 }
 
-/// Reads the bytes under each of [`policies()`] and calls every accessor that
-/// interprets a record.
+/// Reads the bytes under each of [`policies()`], calls the accessors of each
+/// fix and decodes every typed value of each `B`, `K` and `N` record.
 fn read(bytes: Vec<u8>) {
     for policy in policies() {
         for line in Reader::new(bytes.clone(), policy).flatten() {

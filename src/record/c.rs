@@ -58,17 +58,17 @@ pub struct TaskDeclaration {
     pub time: Time,
     /// The date of the flight that the task is for, or `None` for `000000`.
     ///
-    /// Most flight recorders write `000000`. The date is from 1993 to 2092.
+    /// Most files hold `000000`. The date is from 1993 to 2092.
     pub flight_date: Option<Date>,
     /// The number of the task on the day, from 0 to 9999.
     pub task_number: u16,
     /// The number of turnpoints, from -9 to 99.
     ///
     /// The number does not count the takeoff, the start, the finish and the
-    /// landing. Some flight recorders write the number of points minus 4
+    /// landing. Some flight recorders write the number of task points minus 4
     /// instead, such as `-2` for a task of only the takeoff and the landing.
     /// [`Policy::allow_negative_turnpoints()`](crate::Policy::allow_negative_turnpoints)
-    /// accepts a negative number.
+    /// allows a negative number.
     pub turnpoints: i8,
     /// The text after the fixed fields, such as a name for the task.
     pub text: Text,
@@ -86,8 +86,12 @@ pub struct TaskPoint {
     pub latitude: f64,
     /// The WGS84 longitude in degrees, positive to the east.
     pub longitude: f64,
-    /// The name of the point, such as the name of an airfield or a
-    /// turnpoint.
+    /// The text after the position, which names the point.
+    ///
+    /// The specification puts the type of the point before its name, such as
+    /// `TURN Sarnesfield`. The types are `TAKEOFF`, `START`, `TURN`, `FINISH`
+    /// and `LANDING`. The reader keeps the type in this field. Some files hold
+    /// only the name.
     pub name: Text,
 }
 
