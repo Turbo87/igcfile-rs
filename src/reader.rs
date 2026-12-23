@@ -188,6 +188,7 @@ pub enum LineErrorKind {
 /// [`ConflictingDate`](Violation::ConflictingDate) break a dating rule, and no
 /// setting allows them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum Violation {
     /// The line ends with something other than CRLF.
     ///
